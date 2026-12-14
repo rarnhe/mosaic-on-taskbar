@@ -101,6 +101,21 @@ int testTaskbar() {
     if (!settle() || state.space.available!=std::vector<taskbar::Interval>{{0,100},{180,280}}) return 176;
     state.clear();
     if (f.root.Children().Size()!=6 || f.start.Width()!=40 || app.Width()!=40) return 177;
+    f.root.Width(48);f.root.Height(320);
+    for (auto const& item:{f.start,app,tray}) {
+        auto y=item.Margin().Left;
+        item.Margin({0,y,0,0});item.VerticalAlignment(VerticalAlignment::Top);
+    }
+    value.title=L"竖向任务栏文字滚动";
+    bool shown=false;
+    for (int i=0;i<9;++i) {
+        f.root.Measure({48,320});f.root.Arrange({0,0,48,320});f.root.UpdateLayout();
+        taskbar::Occupancy native;taskbar::collect(f.root,f.root,native);
+        shown=state.render(f.root,{0,0,48,320},native,value,0.1);
+    }
+    if (!shown || !state.vertical || !state.screen.animated() ||
+        state.space.available!=std::vector<taskbar::Interval>{{0,100},{180,280}}) return 180;
+    state.clear();
     taskbar::TrayRegistry registry;
     taskbar::Mapping second{nullptr,{-1600,900,1600,60},-1600,900,1.25,2};
     registry.update(&f,layout::Box{-200,900,200,60});

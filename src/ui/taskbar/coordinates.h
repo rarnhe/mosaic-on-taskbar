@@ -1,5 +1,6 @@
 #pragma once
 #include "tree.h"
+#undef GetClassName
 #include <winrt/Windows.UI.Xaml.Automation.Peers.h>
 #include <mutex>
 #include <map>
@@ -16,6 +17,35 @@ inline std::optional<layout::Box> screenRect(FrameworkElement const& element) {
         }
     } catch (winrt::hresult_error const&) {}
     return {};
+}
+// A tray Grid often has no automation peer. Use the first measurable
+// descendant as an anchor and project the whole tray through its XAML root.
+inline std::optional<layout::Box> trayRect(FrameworkElement const& tray) {
+    if (auto direct=screenRect(tray)) return direct;
+    auto xr=tray.XamlRoot();
+    if (!xr || !layout::validSize(tray.ActualWidth(),tray.ActualHeight())) return {};
+    const auto scale=xr.RasterizationScale();
+    std::optional<layout::Box> result;
+    unsigned budget=256;
+    auto visit=[&](auto&& self,DependencyObject const& node,unsigned depth)->void {
+        if (result || depth>24 || !budget) return;
+        --budget;
+        if (auto e=node.try_as<FrameworkElement>()) {
+            if (e.Visibility()!=Visibility::Visible) return;
+            if (e!=tray) if (auto screen=screenRect(e)) {
+                auto local=watcher::bounds(e,tray);
+                if (std::abs(local.width*scale-screen->width)<=2 &&
+                    std::abs(local.height*scale-screen->height)<=2) {
+                    result=layout::Box{screen->x-scale*local.x,screen->y-scale*local.y,
+                        scale*tray.ActualWidth(),scale*tray.ActualHeight()};
+                    return;
+                }
+            }
+        }
+        watcher::children(node,[&](auto const& child){self(self,child,depth+1);});
+    };
+    visit(visit,tray,0);
+    return result;
 }
 inline layout::Box pixels(RECT r) {
     return {double(r.left),double(r.top),double(r.right-r.left),double(r.bottom-r.top)};

@@ -1,8 +1,9 @@
 #pragma once
+#include "../shared/identity.h"
+#undef GetClassName
 #include "intervals.h"
 #include <array>
 #include "../watcher/gap_sensor.h"
-#include "../shared/identity.h"
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
 
 namespace taskbar {
@@ -10,7 +11,7 @@ using namespace winrt::Windows::UI::Xaml;
 using namespace winrt::Windows::UI::Xaml::Controls;
 inline constexpr wchar_t layerName[]=L"MosaicTaskbarOverlay";
 inline bool trayFrame(std::wstring_view type,std::wstring_view name) {
-    return type==L"SystemTray.SystemTrayFrame" || name==L"SystemTrayFrame" ||
+    return type==L"SystemTray.SystemTrayFrame" || type==L"SystemTray.SysTrayFrame" || name==L"SystemTrayFrame" ||
            name==L"SystemTrayFrameGrid" || name==L"TrayFrame";
 }
 inline bool candidate(std::wstring_view type,std::wstring_view name) {

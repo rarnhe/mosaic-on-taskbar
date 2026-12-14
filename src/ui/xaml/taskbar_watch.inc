@@ -24,12 +24,12 @@ public:
             try { if (auto watch=weak.lock()) {
                 watch->suspended=true;
                 watch->resetLayout();
-                Log(L"Taskbar button unloaded");
-            }} catch (...) { LogException(L"Taskbar button unload"); }
+                Log(L"Taskbar anchor unloaded");
+            }} catch (...) { LogException(L"Taskbar anchor unload"); }
         });
         loadToken=target.Loaded([weak](auto const&, auto const&) {
             try { if (auto watch=weak.lock()) { watch->suspended=false; watch->start(); } }
-            catch (...) { LogException(L"Taskbar button load"); }
+            catch (...) { LogException(L"Taskbar anchor load"); }
         });
         start();
     }
@@ -78,7 +78,7 @@ private:
         struct Guard { bool& flag;~Guard(){flag=false;} } guard{changing};
         changing=true;
         if (taskbar::trayFrame(get_class_name(element),element.Name())) {
-            taskbar::trays.update(this,watcher::visible(element)?taskbar::screenRect(element):std::nullopt);
+            taskbar::trays.update(this,watcher::visible(element)?taskbar::trayRect(element):std::nullopt);
             return;
         }
         auto host=element.try_as<Grid>();
