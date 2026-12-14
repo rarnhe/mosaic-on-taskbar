@@ -96,7 +96,12 @@ struct TaskbarState {
         const auto b=region->area;
         if (!pending || vertical!=up || pending->x!=b.x || pending->y!=b.y ||
             pending->width!=b.width || pending->height!=b.height) {
-            hide();pending=b;vertical=up;
+            // The old viewports carry clips, dimensions and animation state
+            // from the previous interval. Retain the overlay, then create new
+            // peers only once the new geometry has settled.
+            hide();
+            if (!screen.elements().empty()) screen.remove();
+            pending=b;vertical=up;
         }
         if (samples<4 && ++samples<4) {status=L"measuring stable interval";return false;}
         region->sharedOverlay=true;region->taskbarHost=true;region->vertical=up;

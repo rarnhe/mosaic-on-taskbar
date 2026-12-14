@@ -188,7 +188,13 @@ int testTaskbarLocal(bool dots) {
     auto step=[&] {
         f.layoutAt(320);
         auto view=taskbar::measure(host);
-        return state.render(host,view,value,0.1);
+        const bool shown=state.render(host,view,value,0.1);
+        std::wcerr<<L"local display: "<<state.status<<L" samples="<<state.samples<<L" gaps:";
+        for (auto gap:state.space.available) std::wcerr<<L" "<<gap.first<<L"-"<<gap.last;
+        std::wcerr<<L"\n";
+        if (state.pending && state.samples==4 && !shown)
+            dumpScreen(state.screen,{state.layer.element(),*state.pending});
+        return shown;
     };
     auto settle=[&] {
         for (int i=0;i<8;++i) step();
@@ -208,8 +214,17 @@ int testTaskbarLocal(bool dots) {
                rowText(state.screen,1).Text()!=L"OK") return 189;
     // Left alignment, then Start temporarily disappears during a template rebuild.
     f.start.Margin({0,0,0,0});app.Margin({40,0,0,0});
-    if (step() || canvas.Opacity()!=0 || !settle() ||
-        state.space.available!=std::vector<taskbar::Interval>{{80,280}}) return 190;
+    if (step() || canvas.Opacity()!=0) return 190;
+    if (!settle()) return 196;
+    if (state.space.available!=std::vector<taskbar::Interval>{{80,280}}) return 197;
+    for (auto const& peer:state.screen.elements()) {
+        const auto b=watcher::bounds(peer,canvas);
+        if (peer.Opacity()!=1 || std::abs(b.x-80)>0.5 || std::abs(b.width-200)>0.5) return 198;
+    }
+    // Repeat the alignment change in reverse without re-sending text.
+    f.start.Margin({120,0,0,0});app.Margin({160,0,0,0});
+    if (step() || canvas.Opacity()!=0 || !settle() || !state.screen.animated() ||
+        state.space.available!=std::vector<taskbar::Interval>{{0,120},{200,280}}) return 199;
     toggle.Visibility(Visibility::Collapsed);
     if (!settle() || taskbar::measure(host).native.start || state.layer.element()!=canvas) return 191;
     app.Visibility(Visibility::Collapsed);
