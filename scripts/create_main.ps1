@@ -55,11 +55,9 @@ $headers = @(
     'diagnostics/diagnostics.h',
     'diagnostics/async_log.h',
     'ui/watcher/layout_policy.h',
-    'ui/watcher/weather_state.h',
     'ui/shared/display.h',
     'ui/shared/native_peer.h',
-    'ui/watcher/discovery.h',
-    'ui/watcher/gap_overlay.h',
+    'ui/taskbar/layer.h',
     'unload/cleanup_request.h',
     'unload/cleanup_runtime.h'
 )

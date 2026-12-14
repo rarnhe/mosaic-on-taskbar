@@ -1,3 +1,4 @@
+#include "../src/ui/taskbar/intervals.h"
 #include "../src/ui/watcher/weather_state.h"
 #include "../src/ui/watcher/gap_stability.h"
 #include "../src/ui/mosaic/sampling.h"
@@ -9,6 +10,18 @@
 int main(int argc, char** argv) {
     using namespace layout;
     const std::string_view scenario=argc==2?argv[1]:"";
+    if (scenario=="free-space") {
+        using namespace taskbar;
+        const Box t{10,0,300,48};
+        std::vector<Box> boxes{{260,0,100,48},{50,0,50,48},{90,0,35,48},{-10,0,30,48},{125,0,15,48},{60,0,10,48},{190,50,300,30}};
+        auto plan=subtract(t,boxes,false);
+        if (plan.occupied!=std::vector<Interval>{{10,20},{50,140},{260,310}} ||
+            plan.available!=std::vector<Interval>{{20,50},{140,260}} || plan.widest()->length()!=120) return 70;
+        for (auto& b:boxes) b=flow(b,true);
+        if (subtract(flow(t,true),boxes,true).available!=plan.available) return 71;
+        if (subtract(t,{t},false).widest() || subtract(t,{},false).widest()->length()!=300) return 72;
+        return 0;
+    }
     if (scenario=="gap-stability") {
         GapStability gate;
         auto now=GapClock::now();

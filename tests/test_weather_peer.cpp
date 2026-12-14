@@ -1,3 +1,4 @@
+#include "../src/ui/taskbar/layer.h"
 #include "../src/ui/shared/display.h"
 #include "../src/ui/shared/native_peer.h"
 #include "../src/ui/watcher/discovery.h"
@@ -60,6 +61,55 @@ void dumpScreen(display::Screen const& screen,watcher::Region const& region) {
             <<L" desired="<<e.DesiredSize().Width<<L"x"<<e.DesiredSize().Height<<L" actual="<<e.ActualWidth()<<L"x"<<e.ActualHeight()
             <<L" bounds="<<b.x<<L","<<b.y<<L","<<b.width<<L","<<b.height<<L" opacity="<<e.Opacity()<<L"\n";
     }
+}
+int testTaskbar() {
+    Fixture f;
+    f.root.Children().Clear();
+    f.root.Name(L"RootGrid");
+    Grid filler;filler.Name(L"LayoutPlaceholder");f.root.Children().Append(filler);
+    auto place=[&](FrameworkElement const& e,double x,double w) {
+        e.HorizontalAlignment(HorizontalAlignment::Left);
+        e.Margin({x,0,0,0});e.Width(w);e.Height(40);
+        f.root.Children().Append(e);
+    };
+    place(f.start,100,40);
+    Grid app;app.Name(L"TaskListButton");place(app,140,40);
+    Button search;search.Opacity(0);place(search,180,20);
+    Grid tray;tray.Name(L"SystemTrayFrameGrid");place(tray,280,40);
+    f.layoutAt(320);
+    auto scan=taskbar::scan(f.root);
+    if (std::find(scan.targets.begin(),scan.targets.end(),f.root)==scan.targets.end()) return 171;
+    taskbar::TaskbarState state;
+    weather_ipc::Display value{weather_ipc::Mode::normal,L"Title",L"Info"};
+    auto step=[&] {
+        taskbar::Occupancy native;
+        taskbar::collect(f.root,f.root,native);
+        return state.render(f.root,{0,0,320,48},native,value,0.1);
+    };
+    auto settle=[&] {
+        for (int i=0;i<7;++i) {step(); f.layoutAt(320);}
+        return step();
+    };
+    if (!settle() || state.space.available!=std::vector<taskbar::Interval>{{0,100},{200,280}}) return 172;
+    auto layer=state.layer.element();
+    if (!layer || layer.IsHitTestVisible() || f.root.Children().Size()!=6) return 173;
+    Grid widgets;widgets.Name(L"WidgetsButton");place(widgets,0,64);f.layoutAt(320);
+    if (step() || layer.Opacity()!=0) return 174;
+    value={weather_ipc::Mode::mosaic,L"Hello",L""};
+    if (!settle() || state.space.widest()->first!=200 || state.layer.element()!=layer) return 175;
+    search.Visibility(Visibility::Collapsed);widgets.Visibility(Visibility::Collapsed);f.layoutAt(320);
+    if (!settle() || state.space.available!=std::vector<taskbar::Interval>{{0,100},{180,280}}) return 176;
+    state.clear();
+    if (f.root.Children().Size()!=6 || f.start.Width()!=40 || app.Width()!=40) return 177;
+    taskbar::TrayRegistry registry;
+    taskbar::Mapping second{nullptr,{-1600,900,1600,60},-1600,900,1.25,2};
+    registry.update(&f,layout::Box{-200,900,200,60});
+    registry.update(&state,layout::Box{1700,900,220,60});
+    std::vector<layout::Box> boxes;
+    registry.project(second,boxes);
+    if (boxes.size()!=1 || boxes[0].x!=1120 || boxes[0].width!=160) return 178;
+    registry.update(&f,{});boxes.clear();registry.project(second,boxes);
+    return boxes.empty()?0:179;
 }
 int testDiscovery() {
     Fixture f;
@@ -632,7 +682,7 @@ int main(int argc,char** argv) {
     try {
         auto manager=Hosting::WindowsXamlManager::InitializeForCurrentThread();
         const std::string_view scenario=argc==2?argv[1]:"collection";
-        const int result=scenario=="vertical"?testVertical():scenario=="left-task-gap"?testLeftTaskGap():scenario=="gap-overlay"?testGapOverlay():scenario=="native-rich"?testNativeRich():scenario=="discovery"?testDiscovery():scenario=="raster"?testRaster():scenario=="peer-fallback"?testPeerFallback():scenario=="read-only"?testReadOnlyWatcher():scenario=="native-baseline"?testNativeBaseline():exercise(scenario);
+        const int result=scenario=="taskbar"?testTaskbar():scenario=="vertical"?testVertical():scenario=="left-task-gap"?testLeftTaskGap():scenario=="gap-overlay"?testGapOverlay():scenario=="native-rich"?testNativeRich():scenario=="discovery"?testDiscovery():scenario=="raster"?testRaster():scenario=="peer-fallback"?testPeerFallback():scenario=="read-only"?testReadOnlyWatcher():scenario=="native-baseline"?testNativeBaseline():exercise(scenario);
         if (result) std::cerr<<"Weather display assertion "<<result<<" failed\n";
         manager.Close(); return result;
     } catch (winrt::hresult_error const& e) {

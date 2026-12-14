@@ -52,7 +52,7 @@ public:
         const double scale=region.scale;
         auto band=region;
         auto box=layout::flow(region.area,up);
-        if (region.sharedOverlay) {
+        if (region.sharedOverlay && !region.taskbarHost) {
             box.y=0;
             box.height=up?region.host.ActualWidth():region.host.ActualHeight();
             auto clipped=watcher::finishRegion(region.host,layout::flow(box,up));

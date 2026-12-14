@@ -1,9 +1,7 @@
 #include "../../diagnostics/async_log.h"
-#include "../watcher/weather_state.h"
 #include "../shared/display.h"
 #include "../shared/native_peer.h"
-#include "../watcher/discovery.h"
-#include "../watcher/gap_overlay.h"
+#include "../taskbar/layer.h"
 #include "../../unload/cleanup_runtime.h"
 // XAML DLL entry points are exported by CMake for both compilers.
 #include <algorithm>
@@ -24,6 +22,6 @@ using namespace Windows::UI::Xaml;
 using namespace Windows::UI::Xaml::Controls;
 namespace {
 #include "../../diagnostics/xaml_logging.inc"
-#include "weather_watch.inc"
+#include "taskbar_watch.inc"
 #include "observer.inc"
 #include "tap.inc"

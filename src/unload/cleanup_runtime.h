@@ -32,7 +32,7 @@ public:
     }
     bool stopping() const { return closing.load(); }
     std::wstring displayText() const { return text.snapshot(); }
-    weather_ipc::Display display() const { return text.display(); }
+    weather_ipc::Display display(unsigned monitor=0) const { return text.display(monitor); }
     bool trackUi(uintptr_t dispatcher, std::weak_ptr<void> owner, Action clear) {
         std::lock_guard lock(mutex);
         if (closing) return false;

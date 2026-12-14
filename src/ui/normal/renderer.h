@@ -90,10 +90,10 @@ public:
     explicit Renderer(native_peer::PeerSet& peers) { title.attach(peers); message.attach(peers); }
     void hide() { title.hide(); message.hide(); }
     bool animated() const { return title.animated() || message.animated(); }
-    void configure(Grid const& weather,std::wstring_view t,std::wstring_view m,bool up) {
+    void configure(Grid const& weather,std::wstring_view t,std::wstring_view m,bool up,bool systemStyle=false) {
         std::vector<Sample> samples;
         unsigned budget=256;
-        collect(weather,weather,samples,budget);
+        if (!systemStyle) collect(weather,weather,samples,budget);
         std::stable_sort(samples.begin(),samples.end(),[](auto const& a,auto const& b){return a.y<b.y;});
         TextBlock a{nullptr},b{nullptr};
         if (!samples.empty()) {

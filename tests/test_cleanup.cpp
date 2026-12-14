@@ -96,6 +96,9 @@ int testText() {
         if (sendDisplay(pid,blank)!=SendResult::accepted || !runtime->display().empty()) return 25;
     }
     if (sendDisplay(pid,upper)!=SendResult::accepted || runtime->display()!=upper) return 26;
+    if (sendDisplay(pid,mosaic,2)!=SendResult::accepted || runtime->display(2)!=mosaic ||
+        runtime->display(1)!=upper || runtime->display()!=upper) return 55;
+    if (sendDisplay(pid,upper)!=SendResult::accepted || runtime->display(2)!=upper) return 56;
     if (cleanup::request(pid)!=cleanup::Result::removed || calls!=1 ||
         sendToProcess(pid,L"late")!=SendResult::absent) return 17;
     return 0;
@@ -107,6 +110,9 @@ int testArguments() {
         return parse(static_cast<int>(args.size()),args.begin());
     };
     if (parseList({}).action!=Action::startup || parseList({L"--self-test"}).action!=Action::selfTest) return 40;
+    if (parseList({L"--monitor",L"2",L"text"}).monitor!=2 ||
+        parseList({L"--monitor",L"1"}).action!=Action::startup ||
+        parseList({L"--monitor",L"0",L"text"}).action!=Action::usage) return 57;
     auto one=parseList({L"你好 Windows"}),two=parseList({L"CPU 25% Memory 8.2GB",L"正常"});
     if (one.action!=Action::display || one.value!=Display{Mode::mosaic,L"你好 Windows",L""} ||
         two.action!=Action::display || two.value!=Display{Mode::normal,L"CPU 25% Memory 8.2GB",L"正常"}) return 41;

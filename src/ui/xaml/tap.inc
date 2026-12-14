@@ -9,7 +9,7 @@ struct Watcher:implements<Watcher,IVisualTreeServiceCallback,non_agile>{
         try {
             std::wstring_view type=e.Type ? e.Type : L"";
             std::wstring_view name=e.Name ? e.Name : L"";
-            const bool candidate=discovery::candidate(type,name);
+            const bool candidate=taskbar::candidate(type,name);
             const bool rootEvent=relation.Parent==0;
             com_ptr<::IInspectable> raw;
             auto hr=diag->GetIInspectableFromHandle(e.Handle,raw.put());
@@ -79,7 +79,7 @@ struct Tap:implements<Tap,IObjectWithSite,non_agile>{
             binding->service=binding->site.as<IVisualTreeService>();
             HMODULE pinned{};
             check_bool(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
-                reinterpret_cast<LPCWSTR>(&QueueWeather),&pinned));
+                reinterpret_cast<LPCWSTR>(&QueueTaskbar),&pinned));
             {
                 std::lock_guard lock(binding->mutex);
                 runtime=cleanup::Runtime::subscribe(reinterpret_cast<uintptr_t>(binding.get()),

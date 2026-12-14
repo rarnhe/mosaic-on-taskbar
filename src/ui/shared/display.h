@@ -54,7 +54,7 @@ public:
         if (normalView) {
             auto now=std::chrono::steady_clock::now();
             if (changed || now>=styleAt) {
-                normalView->configure(weather,value.title,value.message,region.vertical);
+                normalView->configure(weather,value.title,value.message,region.vertical,region.taskbarHost);
                 styleAt=now+std::chrono::seconds(1);
             }
             shown=normalView->draw(region,changed?0:dt);

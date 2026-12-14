@@ -206,6 +206,7 @@ struct Region {
     Panel host{nullptr};
     layout::Box area{};
     double scale=1;
+    bool taskbarHost=false;
     bool sharedOverlay=false;
     bool vertical=false;
 };
