@@ -1,0 +1,125 @@
+struct Watcher:implements<Watcher,IVisualTreeServiceCallback,non_agile>{
+    com_ptr<IXamlDiagnostics> diag;
+    std::weak_ptr<cleanup::Runtime> owner;
+    Watcher(com_ptr<IXamlDiagnostics> d,std::shared_ptr<cleanup::Runtime> const& runtime)
+        :diag(std::move(d)),owner(runtime){}
+    HRESULT STDMETHODCALLTYPE OnVisualTreeChange(ParentChildRelation relation,VisualElement e,VisualMutationType mutation) noexcept override{
+        auto runtime=owner.lock();
+        if (!runtime || runtime->stopping() || mutation!=Add) return S_OK;
+        try {
+            std::wstring_view type=e.Type ? e.Type : L"";
+            std::wstring_view name=e.Name ? e.Name : L"";
+            const bool candidate=discovery::candidate(type,name);
+            const bool rootEvent=relation.Parent==0;
+            com_ptr<::IInspectable> raw;
+            auto hr=diag->GetIInspectableFromHandle(e.Handle,raw.put());
+            if (FAILED(hr)) { LogHr(L"GetIInspectableFromHandle",hr); return S_OK; }
+            Windows::Foundation::IInspectable obj{nullptr};
+            copy_from_abi(obj,raw.get());
+            auto element=obj.try_as<FrameworkElement>();
+            if (!element) return S_OK;
+            auto dispatcher=element.Dispatcher();
+            if (dispatcher.HasThreadAccess()) {
+                ObserveElement(element,candidate,rootEvent,runtime);
+            } else {
+                dispatcher.RunAsync(Windows::UI::Core::CoreDispatcherPriority::Normal,
+                    [weak=make_weak(element),owner=owner,candidate,rootEvent] {
+                        try {
+                            if (auto active=owner.lock(); active && !active->stopping())
+                                if (auto target=weak.get()) ObserveElement(target,candidate,rootEvent,active);
+                        } catch (...) { LogException(L"Observe dispatched layout"); }
+                    });
+            }
+        } catch (...) { LogException(L"OnVisualTreeChange"); }
+        return S_OK;
+    }
+};
+struct Binding {
+    apartment_context home;
+    std::mutex mutex;
+    com_ptr<IUnknown> site;
+    com_ptr<IVisualTreeService> service;
+    com_ptr<Watcher> watcher;
+    bool advised=false;
+
+    HRESULT detach() {
+        std::lock_guard lock(mutex);
+        if (advised) {
+            auto result=service->UnadviseVisualTreeChange(watcher.get());
+            LogHr(L"UnadviseVisualTreeChange",result);
+            if (FAILED(result)) return result;
+        }
+        advised=false; watcher=nullptr; service=nullptr; site=nullptr;
+        return S_OK;
+    }
+    static Windows::Foundation::IAsyncAction closeOnOwner(std::shared_ptr<Binding> binding) {
+        co_await binding->home;
+        check_hresult(binding->detach());
+    }
+};
+struct Tap:implements<Tap,IObjectWithSite,non_agile>{
+    std::shared_ptr<Binding> binding;
+    std::shared_ptr<cleanup::Runtime> runtime;
+    HRESULT release(bool closeWhenEmpty) {
+        if (!binding) return S_OK;
+        auto hr=binding->detach();
+        if (FAILED(hr)) return hr;
+        if (runtime) runtime->forget(reinterpret_cast<uintptr_t>(binding.get()),closeWhenEmpty);
+        binding.reset(); runtime.reset();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetSite(IUnknown* value) noexcept override{
+        Log(value?L"SetSite(non-null)":L"SetSite(null)");
+        try{
+            check_hresult(release(!value));
+            if (!value) { LogHr(L"SetSite",S_OK); return S_OK; }
+            binding=std::make_shared<Binding>();
+            binding->site.copy_from(value);
+            auto d=binding->site.as<IXamlDiagnostics>();
+            binding->service=binding->site.as<IVisualTreeService>();
+            HMODULE pinned{};
+            check_bool(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
+                reinterpret_cast<LPCWSTR>(&QueueWeather),&pinned));
+            {
+                std::lock_guard lock(binding->mutex);
+                runtime=cleanup::Runtime::subscribe(reinterpret_cast<uintptr_t>(binding.get()),
+                    [b=binding] { return Binding::closeOnOwner(b); });
+                Log(L"Weather_Start message receiver ready");
+                binding->watcher=make_self<Watcher>(d,runtime);
+                auto result=binding->service->AdviseVisualTreeChange(binding->watcher.get());
+                LogHr(L"AdviseVisualTreeChange",result);
+                check_hresult(result);
+                binding->advised=true;
+            }
+            LogHr(L"SetSite",S_OK); return S_OK;
+        } catch (...) {
+            auto result=to_hresult();
+            LogException(L"SetSite");
+            release(true);
+            return result;
+        }
+    }
+    HRESULT STDMETHODCALLTYPE GetSite(REFIID iid,void** out) noexcept override{
+        if(!out)return E_POINTER;
+        *out=nullptr;
+        if (!binding) return E_FAIL;
+        std::lock_guard lock(binding->mutex);
+        return binding->site ? binding->site->QueryInterface(iid,out) : E_FAIL;
+    }
+};
+struct Factory:implements<Factory,IClassFactory>{
+    HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer,REFIID iid,void** out) noexcept override{
+        if(!out)return E_POINTER;*out=nullptr;
+        if(outer)return CLASS_E_NOAGGREGATION;
+        try{auto result=make_self<Tap>()->QueryInterface(iid,out);LogHr(L"CreateInstance",result);return result;}catch(...){auto result=to_hresult();LogException(L"CreateInstance");return result;}
+    }
+    HRESULT STDMETHODCALLTYPE LockServer(BOOL) noexcept override{return S_OK;}
+};
+}
+STDAPI DllGetClassObject(REFCLSID cls,REFIID iid,void** out){
+    if(!out)return E_POINTER;*out=nullptr;
+    Log(L"DLL active: DllGetClassObject");
+    if(!IsEqualCLSID(cls,TapId))return CLASS_E_CLASSNOTAVAILABLE;
+    try{auto result=make_self<Factory>()->QueryInterface(iid,out);LogHr(L"DllGetClassObject",result);return result;}catch(...){auto result=to_hresult();LogException(L"DllGetClassObject");return result;}
+}
+STDAPI DllCanUnloadNow(){return S_FALSE;}

@@ -1,0 +1,146 @@
+name: Native XAML dual-source validation
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore: ['test_report.md']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-cppwinrt
+      - name: Prepare optional local C++/WinRT headers
+        run: |
+          $include = Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'ucrt64/include'
+          New-Item -ItemType Directory -Force out/deps/cppwinrt/include | Out-Null
+          Copy-Item (Join-Path $include 'winrt') out/deps/cppwinrt/include -Recurse -Force
+          if (!(Test-Path out/deps/cppwinrt/include/winrt/base.h)) { throw 'Missing C++/WinRT headers' }
+          $license = Join-Path (Split-Path $include) 'share/licenses/cppwinrt'
+          if (Test-Path $license) { Copy-Item $license out/deps/cppwinrt/licenses -Recurse -Force }
+      - uses: actions/upload-artifact@v5
+        with:
+          name: cppwinrt-headers
+          path: out/deps/cppwinrt/
+      - name: MinGW GCC modular build and CTest (no generated files)
+        id: gcc_modular
+        run: |
+          if ((Test-Path main.cpp) -or (Test-Path main.h)) { throw 'Generated files must not be tracked' }
+          $bin = Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'ucrt64/bin'
+          & .\scripts\build_mingw.bat $bin
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Test-Path main.cpp) -or (Test-Path main.h)) { throw 'Modular build created root files' }
+      - name: Configure and compile modular sources
+        id: modular_build
+        run: |
+          cmake -S . -B out/build/x64-modular -A x64 -DBUILD_TESTING=ON -DWEATHER_BUILD_MODULAR=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build out/build/x64-modular --config Release
+          exit $LASTEXITCODE
+      - name: Test modular sources
+        id: modular_test
+        run: |
+          ctest --test-dir out/build/x64-modular -C Release --output-on-failure --no-tests=error
+          exit $LASTEXITCODE
+      - name: Generate and verify optional root sources
+        id: generate
+        run: |
+          & .\scripts\create_main.bat
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\scripts\create_main.bat --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $before = (Get-FileHash main.cpp,main.h).Hash -join ','
+          & .\scripts\create_main.bat
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($before -ne ((Get-FileHash main.cpp,main.h).Hash -join ',')) { throw 'Non-deterministic generation' }
+          if (git ls-files main.cpp main.h) { throw 'Generated files are tracked' }
+      - name: MinGW GCC generated build and CTest
+        id: gcc_root
+        run: |
+          $bin = (Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'ucrt64/bin').Replace('\','/')
+          $env:PATH = "$bin;$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;" + (Split-Path (Get-Command cmake.exe).Source)
+          cmake -S . -B out/build/x64-mingw-root -G 'MinGW Makefiles' "-DCMAKE_CXX_COMPILER:FILEPATH=$bin/g++.exe" "-DCMAKE_MAKE_PROGRAM:FILEPATH=$bin/mingw32-make.exe" "-DCMAKE_RC_COMPILER:FILEPATH=$bin/windres.exe" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DWEATHER_BUILD_MODULAR=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build out/build/x64-mingw-root --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir out/build/x64-mingw-root --output-on-failure --no-tests=error
+          exit $LASTEXITCODE
+      - name: Configure and compile all targets
+        id: build
+        run: |
+          cmake -S . -B out/build/x64-release -A x64 -DBUILD_TESTING=ON -DWEATHER_BUILD_MODULAR=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build out/build/x64-release --config Release
+          exit $LASTEXITCODE
+      - name: Test
+        id: test
+        run: |
+          ctest --test-dir out/build/x64-release -C Release --output-on-failure --no-tests=error
+          exit $LASTEXITCODE
+      - name: Security diagnostic self-test
+        id: security
+        run: ./scripts/WeatherSecurityReport.ps1 -SelfTest
+      - name: Verify build artifacts
+        id: copy
+        run: |
+          if (Test-Path out/build/build_mingw) { throw 'Legacy delivery directory must not exist' }
+          cmake "-DDELIVERY_DIR=$PWD/out/build/x64-mingw" -P tests/hash_delivery.cmake
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($name in @('Weather_Start.exe','WeatherXaml.dll','WeatherXamlUnload.exe')) {
+            $actual = (Get-FileHash "out/build/x64-mingw/$name").Hash
+            $expected = ((Get-Content "out/build/x64-mingw/$name.sha256") -split '\s+')[0]
+            if ($actual -ne $expected) { throw "Build hash mismatch: $name" }
+          }
+      - name: Report
+        if: always()
+        run: |
+          @('# Weather_Start — modular and generated test report','', 'Generated sources: ${{ steps.generate.outcome }}','MSVC root build: ${{ steps.build.outcome }}','MSVC root CTest: ${{ steps.test.outcome }}','MSVC modular build: ${{ steps.modular_build.outcome }}','MSVC modular CTest: ${{ steps.modular_test.outcome }}','MinGW GCC root build and CTest: ${{ steps.gcc_root.outcome }}','MinGW GCC modular build and CTest: ${{ steps.gcc_modular.outcome }}','Security diagnostic self-test: ${{ steps.security.outcome }}','Build artifact integrity: ${{ steps.copy.outcome }}','Source: ${{ github.event.pull_request.head.sha }}','Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}','Live Explorer visual test: not performed') | Set-Content test_report.md
+          Get-Content test_report.md >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: native-xaml-report
+          path: test_report.md
+      - uses: actions/upload-artifact@v5
+        if: success()
+        with:
+          name: native-xaml-release
+          path: |
+            out/build/x64-mingw/Weather_Start.exe
+            out/build/x64-mingw/WeatherXaml.dll
+            out/build/x64-mingw/WeatherXamlUnload.exe
+            out/build/x64-mingw/*.sha256
+            scripts/WeatherSecurityReport.ps1
+            test_report.md
+      - name: Publish report only
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          SOURCE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch origin "refs/heads/$env:BRANCH"
+          if ($LASTEXITCODE -or (git rev-parse FETCH_HEAD) -ne $env:SOURCE) { throw 'Stale source' }
+          if ((git rev-parse HEAD) -ne $env:SOURCE) { throw 'Unexpected checkout' }
+          git add test_report.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          git commit -m 'test: publish modular and generated validation [skip ci]'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git push origin "HEAD:refs/heads/$env:BRANCH"
+          exit $LASTEXITCODE

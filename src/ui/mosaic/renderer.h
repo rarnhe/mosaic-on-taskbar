@@ -1,0 +1,88 @@
+#pragma once
+#include "directwrite.h"
+#include "../shared/strip.h"
+#include <winrt/Windows.UI.Xaml.Shapes.h>
+
+namespace mosaic {
+using namespace winrt::Windows::UI::Xaml;
+using namespace winrt::Windows::UI::Xaml::Controls;
+
+inline Media::GeometryGroup geometry(Columns const& data,unsigned lines,double scale,bool vertical) {
+    Media::GeometryGroup group;
+    const auto children=group.Children();
+    const float size=static_cast<float>(dot/scale);
+    for (size_t x=0;x<data.size();++x) {
+        for (unsigned y=0;y<lines;++y) {
+            if (!(data[x]&(Column{1}<<y))) continue;
+            Media::RectangleGeometry rect;
+            const float along=static_cast<float>(x*pitch/scale),across=static_cast<float>(y*pitch/scale);
+            rect.Rect({vertical?across:along,vertical?along:across,size,size});
+            children.Append(rect);
+        }
+    }
+    return group;
+}
+
+class Renderer {
+    motion::Strip strip;
+    Shapes::Path first,second;
+    Columns data;
+    double cachedScale=0;
+    std::wstring value;
+    unsigned cachedRows=0;
+    bool cachedVertical=false;
+public:
+    explicit Renderer(native_peer::PeerSet& peers) {
+        strip.attach(peers,first,second);
+        Media::SolidColorBrush white(winrt::Windows::UI::Color{255,255,255,255});
+        for (auto const& path:{first,second}) {
+            path.Stretch(Media::Stretch::None);
+            path.Fill(white);
+        }
+    }
+    void hide() { strip.hide(); }
+    bool animated() const { return strip.animated(); }
+    void configure(std::wstring_view text) {
+        strip.hide();
+        value=text;
+        cachedScale=0;
+    }
+    bool draw(watcher::Region const& region,double dt) {
+        const bool up=region.vertical;
+        const double scale=region.scale;
+        auto band=region;
+        auto box=layout::flow(region.area,up);
+        if (region.sharedOverlay) {
+            box.y=0;
+            box.height=up?region.host.ActualWidth():region.host.ActualHeight();
+            auto clipped=watcher::finishRegion(region.host,layout::flow(box,up));
+            if (!clipped) return false;
+            band.area=clipped->area;
+            box=layout::flow(band.area,up);
+        }
+        const auto pixels=std::floor(box.height*scale+1e-6);
+        const unsigned lines=gridRows(pixels);
+        if (!lines || box.width*scale<dot) return false;
+        const double thickness=extent(lines)/scale;
+        const double cross=box.y+std::floor((pixels-extent(lines))/2)/scale;
+        const bool rebuild=cachedRows!=lines || cachedScale!=scale || cachedVertical!=up;
+        if (rebuild) data=encodeAlpha(value,lines,up);
+        if (data.empty()) return false;
+        const double period=data.size()*pitch/scale;
+        if (rebuild) {
+            for (auto const& path:{first,second}) {
+                path.Width(up?thickness:period);
+                path.Height(up?period:thickness);
+                path.Data(geometry(data,lines,scale,up));
+            }
+            cachedRows=lines;
+            cachedScale=scale;
+            cachedVertical=up;
+        }
+        // Exclude the trailing blank column when deciding whether the text fits.
+        const double visibleLength=extent(static_cast<unsigned>(data.size()-1))/scale;
+        return strip.draw(band,cross,box.width,thickness,visibleLength,
+                          motion::Loop::dots(period,static_cast<int32_t>(data.size())),dt);
+    }
+};
+}

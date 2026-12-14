@@ -1,0 +1,111 @@
+#include "../src/ui/watcher/weather_state.h"
+#include "../src/ui/watcher/gap_stability.h"
+#include "../src/ui/mosaic/sampling.h"
+#include "../src/ui/shared/motion.h"
+#include <iostream>
+#include <limits>
+#include <string_view>
+
+int main(int argc, char** argv) {
+    using namespace layout;
+    const std::string_view scenario=argc==2?argv[1]:"";
+    if (scenario=="gap-stability") {
+        GapStability gate;
+        auto now=GapClock::now();
+        GapReading r{{10,4,136,40},{515.5,4,48,40},0,0,48,515.5,369.5,1};
+        if (gate.observe(r,now) || gate.samples()!=1 || expansionWidth(r)!=515) return 40;
+        for (int i=1;i<=4;++i) if (gate.observe(r,now+std::chrono::milliseconds(i*50))) return 41;
+        auto moving=r;moving.start.x+=20;moving.proposedWidth+=20;moving.gap+=20;
+        if (gate.observe(moving,now+std::chrono::milliseconds(225)) || gate.samples()!=1) return 42;
+        now+=std::chrono::milliseconds(250);
+        for (int i=0;i<3;++i) if (gate.observe(r,now+std::chrono::milliseconds(i*250))) return 43;
+        if (!gate.observe(r,now+std::chrono::milliseconds(750)) || gate.samples()!=4) return 44;
+        auto drift=r;drift.start.x+=0.6;drift.proposedWidth+=0.6;drift.gap+=0.6;
+        if (gate.observe(drift,now+std::chrono::milliseconds(800)) || gate.samples()!=1) return 45;
+        if (gate.observe({},now+std::chrono::seconds(1)) || gate.samples()) return 46;
+        return 0;
+    }
+    if (scenario=="left-gap") {
+        auto gap=leftTaskGap({240,0,136,48},{88,4,40,40},{0,0,400,48});
+        if (!gap || gap->x!=128 || gap->width!=112 || gap->height!=48) return 47;
+        if (leftTaskGap({240,0,136,48},{220,4,40,40},{0,0,400,48}) ||
+            leftTaskGap({240,0,136,48},{88,50,40,40},{0,0,400,48})) return 48;
+        GapReading a{{240,0,136,48},{88,4,40,40},240,0,48,112,112,1,GapSide::leftOfWeather};
+        auto b=a;b.side=GapSide::rightOfWeather;
+        return a.valid() && !a.matches(b)?0:49;
+    }
+    if (scenario=="gap") {
+        auto gap=clearGap({0,4,136,40},{240,4,48,40},{0,0,136,48},{0,0,320,48});
+        if (!gap || gap->x!=136 || gap->width!=104 || gap->height!=48) return 20;
+        if (clearGap({100,4,136,40},{0,4,48,40},{0,0,136,48},{0,0,320,48}) ||
+            clearGap({0,4,136,40},{120,4,48,40},{0,0,136,48},{0,0,320,48}) ||
+            clearGap({0,4,136,40},{240,50,48,40},{0,0,136,48},{0,0,320,48})) return 21;
+        auto plan=panelPlan({4,4,136,40},{240,4,48,40},{0,0,136,48});
+        if (!plan || plan->gap!=100 || plan->width!=240 ||
+            panelPlan({0,4,136,40},{120,4,48,40},{0,0,136,48})) return 32;
+        auto clipped=intersect(*gap,{150,0,40,48});
+        return clipped && clipped->x==150 && clipped->width==40?0:22;
+    }
+    if (scenario=="marquee") {
+        auto loop=motion::Loop::text(100);
+        if (loop.distance!=116 || loop.steps || std::abs(loop.offset(0.5)-12)>0.001) return 23;
+        if (std::abs(loop.offset(5.5)-16)>0.001 || loop.offset(-1)!=0) return 24;
+        return 0;
+    }
+    if (scenario=="mosaic") {
+        using namespace mosaic;
+        if (gridRows(48)!=13 || gridRows(60)!=17 || gridRows(96)!=29 || gridRows(10)!=0 ||
+            !han(0x9b31) || !han(0x20000) || han('A')) return 50;
+        Columns across,down;
+        for (int i=0;i<2;++i) { append(across,{1,3,4},3,false);append(down,{1,3,4},3,true); }
+        if (across!=Columns{1,3,4,0,1,3,4} || down!=Columns{3,2,4,0,3,2,4} ||
+            extent(13)!=38 || pitch-dot!=1 || 2*pitch-dot!=4) return 53;
+        uint8_t thin[144]{};
+        for (int i=0;i<12;++i) { thin[5*12+i]=255; thin[12*i+5]=255; }
+        auto shape=sample(thin,12,12,3,3,true);
+        if (shape!=Columns{2,7,2} || sample(thin,12,12,3,3,false)==shape) return 51;
+        uint8_t filled[32]; std::fill_n(filled,32,255);
+        if (sample(filled,1,32,1,32,true)!=Columns{0xffffffffu}) return 52;
+        uint8_t slots[9]={255,110,255,255,110,255,255,110,255};
+        if (sample(slots,3,3,3,3,true)!=Columns{7,0,7}) return 27;
+        auto loop=motion::Loop::dots(14,7);
+        if (loop.offset(0.099)!=0 || loop.offset(0.1)!=2 || loop.offset(0.6)!=12 ||
+            loop.offset(0.7)!=0 || loop.offset(0.8)!=2) return 28;
+        return 0;
+    }
+    if (argc==2 && std::string_view(argv[1])=="placement") {
+        Box button{-12,0,216,48}, weather{4,4,136,40};
+        auto right=besideWeather(button,weather,42,18);
+        if (!right || right->x!=146 || right->y!=15 || !fits(*right,button)) return 11;
+        if (besideWeather({0,0,152,48},weather,42,18)) return 12;
+        if (besideWeather(button,weather,42,64) || besideWeather(button,weather,0,18)) return 13;
+        auto centered=besideWeather({-32,0,216,48},{8,4,136,40},36,16);
+        if (!centered || centered->x!=148 ||
+            besideWeather({-32,0,216,48},{8,4,136,40},39,16)) return 15;
+        auto rich=richPeerRegion(button,weather);
+        if (!rich || rich->x!=146 || rich->width!=58 || rich->height!=48 ||
+            rich->x+rich->width!=button.x+button.width ||
+            richPeerRegion({0,0,146,48},{4,4,136,40}) ||
+            richPeerRegion({0,0,145,48},{4,4,136,40})) return 16;
+        weather.x=120;
+        if (besideWeather(button,weather,42,18)) return 14;
+        return 0;
+    }
+    Stability gate;
+    WeatherSample sample{216,48,152,48,136,40,2,0,0,2,2};
+    if (gate.observe({})!=Readiness::waiting) return 1;
+    for (int i=0; i<3; ++i) if (gate.observe(sample)!=Readiness::measuring) return 2;
+    sample.gridWidth+=1;
+    for (int i=0; i<3; ++i) if (gate.observe(sample)!=Readiness::measuring) return 3;
+    if (gate.observe(sample)!=Readiness::ready) return 4;
+    ++sample.children;
+    if (gate.observe(sample)!=Readiness::measuring) return 5;
+    sample.measuredCards=0;
+    if (gate.observe(sample)!=Readiness::waiting) return 6;
+    sample.measuredCards=1;
+    for (int i=0; i<3; ++i) if (gate.observe(sample)!=Readiness::measuring) return 7;
+    sample.width=std::numeric_limits<double>::quiet_NaN();
+    if (gate.observe(sample)!=Readiness::waiting) return 8;
+    gate.reset();
+    std::cout<<"Stable layout requires four consecutive measured samples.\n";
+}
