@@ -1,6 +1,5 @@
 #pragma once
 #include "../shared/identity.h"
-#undef GetClassName
 #include "intervals.h"
 #include <array>
 #include "../watcher/gap_sensor.h"

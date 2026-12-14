@@ -1,6 +1,5 @@
 #pragma once
 #include "tree.h"
-#undef GetClassName
 #include <winrt/Windows.UI.Xaml.Automation.Peers.h>
 #include <mutex>
 #include <map>

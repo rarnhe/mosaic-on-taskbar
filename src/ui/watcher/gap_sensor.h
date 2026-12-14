@@ -1,5 +1,8 @@
 #pragma once
 #include "gap_stability.h"
+#include "../shared/identity.h"
+// All partial and full WinRT Automation projections need the same macro state.
+#undef GetClassName
 #undef GetCurrentTime
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
