@@ -9,6 +9,6 @@ MinGW GCC root build and CTest: skipped
 MinGW GCC modular build and CTest: failure
 Security diagnostic self-test: skipped
 Build artifact integrity: skipped
-Source: d78b170c74216ba382a7898367571c295e32133b
-Run: https://github.com/rarnhe/mosaic-on-taskbar/actions/runs/49304349970
+Source: eee7892c9d69fa1b93f1350bb26fbd371468e611
+Run: https://github.com/rarnhe/mosaic-on-taskbar/actions/runs/49304905374
 Live Explorer visual test: not performed
