@@ -78,13 +78,20 @@ int testTaskbar() {
     Grid tray;tray.Name(L"SystemTrayFrameGrid");place(tray,280,40);
     f.layoutAt(320);
     auto scan=taskbar::scan(f.root);
-    if (std::find(scan.targets.begin(),scan.targets.end(),f.root)==scan.targets.end()) return 171;
+    if (std::find(scan.targets.begin(),scan.targets.end(),f.root)==scan.targets.end()) {
+        std::wcerr<<L"Root scan "<<scan.visited<<L" targets="<<scan.targets.size()<<L" Start id="<<Automation::AutomationProperties::GetAutomationId(f.start).c_str()<<L"\n";
+        return 171;
+    }
     taskbar::TaskbarState state;
     weather_ipc::Display value{weather_ipc::Mode::normal,L"Title",L"Info"};
     auto step=[&] {
         taskbar::Occupancy native;
         taskbar::collect(f.root,f.root,native);
-        return state.render(f.root,{0,0,320,48},native,value,0.1);
+        auto shown=state.render(f.root,{0,0,320,48},native,value,0.1);
+        std::wcerr<<L"scan start="<<bool(native.start)<<L" shown="<<shown<<L" gaps:";
+        for (auto gap:state.space.available) std::wcerr<<L" "<<gap.first<<L"-"<<gap.last;
+        std::wcerr<<L"\n";
+        return shown;
     };
     auto settle=[&] {
         for (int i=0;i<7;++i) {step(); f.layoutAt(320);}

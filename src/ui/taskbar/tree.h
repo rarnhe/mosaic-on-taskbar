@@ -36,18 +36,25 @@ struct ScanResult {
     unsigned visited=0,named=0,truncated=0;
     std::vector<FrameworkElement> targets;
 };
-inline void discover(DependencyObject const& node,ScanResult& result,unsigned depth) {
+inline void discover(DependencyObject const& node,ScanResult& result,unsigned depth,Grid ancestor=nullptr) {
     if (!node || depth>80 || result.visited>=4096) {++result.truncated;return;}
     ++result.visited;
     if (auto e=node.try_as<FrameworkElement>()) {
         if (e.Name()==layerName) return;
-        if (auto host=target(e)) {
+        // An Island may expose logical children before parent pointers work.
+        // Keep the actual traversal ancestor for this branch of the scan.
+        if (auto g=e.try_as<Grid>();g && g.Name()!=L"TaskbarFrameRepeater" &&
+            (!ancestor || g.Name()==L"RootGrid")) ancestor=g;
+        auto host=target(e);
+        if (ancestor && watcher::startIdentity(e.Name(),winrt::get_class_name(e),
+            Automation::AutomationProperties::GetAutomationId(e))) host=ancestor;
+        if (host) {
             ++result.named;
             if (std::find(result.targets.begin(),result.targets.end(),host)==result.targets.end())
                 result.targets.push_back(host);
         }
     }
-    watcher::children(node,[&](auto const& c){discover(c,result,depth+1);});
+    watcher::children(node,[&](auto const& c){discover(c,result,depth+1,ancestor);});
 }
 inline ScanResult scan(DependencyObject const& node) {
     ScanResult result;discover(node,result,0);return result;
@@ -79,7 +86,7 @@ inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out
         if (occupied && layout::validSize(box.width,box.height)) {
             // Transparent hit targets are occupied too. Skip the decoration below a known button.
             out.boxes.push_back(box);
-            if (start && target(e)==host) out.start=e;
+            if (start) out.start=e;
             return;
         }
     }
