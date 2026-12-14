@@ -21,7 +21,7 @@ struct Fixture {
     Hosting::DesktopWindowXamlSource island;
     Grid root,button,panel,weather,start;
     TextBlock title,message;
-    Fixture() {
+    explicit Fixture(bool withWeather=true) {
         window=CreateWindowExW(0,L"STATIC",L"Weather_Start XAML layout test",WS_POPUP,0,0,400,80,
                               nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
         winrt::check_bool(window!=nullptr);
@@ -44,7 +44,9 @@ struct Fixture {
         stack.Children().Append(title); stack.Children().Append(message);
         weather.Children().Append(stack);
         panel.Children().Append(weather); button.Children().Append(panel);
-        root.Children().Append(button); root.Children().Append(start);
+        if (withWeather) {
+            root.Children().Append(button); root.Children().Append(start);
+        }
         island.Content(root);
         layoutAt(320);
     }
@@ -78,17 +80,16 @@ int testTaskbar() {
     Grid tray;tray.Name(L"SystemTrayFrameGrid");place(tray,280,40);
     f.layoutAt(320);
     auto scan=taskbar::scan(f.root);
-    if (std::find(scan.targets.begin(),scan.targets.end(),f.root)==scan.targets.end()) {
-        std::wcerr<<L"Root scan "<<scan.visited<<L" targets="<<scan.targets.size()<<L" Start id="<<Automation::AutomationProperties::GetAutomationId(f.start).c_str()<<L"\n";
+    if (scan.host!=f.root || scan.trays.size()!=1 || scan.trays.front()!=tray) {
+        std::wcerr<<L"Root scan "<<scan.visited<<L" trays="<<scan.trays.size()<<L" Start id="<<Automation::AutomationProperties::GetAutomationId(f.start).c_str()<<L"\n";
         return 171;
     }
     taskbar::TaskbarState state;
     weather_ipc::Display value{weather_ipc::Mode::normal,L"Title",L"Info"};
     auto step=[&] {
-        taskbar::Occupancy native;
-        taskbar::collect(f.root,f.root,native);
-        auto shown=state.render(f.root,{0,0,320,48},native,value,0.1);
-        std::wcerr<<L"scan start="<<bool(native.start)<<L" shown="<<shown<<L" gaps:";
+        auto view=taskbar::measure(scan.host);
+        auto shown=state.render(scan.host,view,value,0.1);
+        std::wcerr<<L"scan start="<<bool(view.native.start)<<L" shown="<<shown<<L" status="<<state.status<<L" gaps:";
         for (auto gap:state.space.available) std::wcerr<<L" "<<gap.first<<L"-"<<gap.last;
         std::wcerr<<L"\n";
         return shown;
@@ -117,11 +118,16 @@ int testTaskbar() {
     bool shown=false;
     for (int i=0;i<9;++i) {
         f.root.Measure({48,320});f.root.Arrange({0,0,48,320});f.root.UpdateLayout();
-        taskbar::Occupancy native;taskbar::collect(f.root,f.root,native);
-        shown=state.render(f.root,{0,0,48,320},native,value,0.1);
+        shown=state.render(scan.host,taskbar::measure(scan.host),value,0.1);
     }
     if (!shown || !state.vertical || !state.screen.animated() ||
         state.space.available!=std::vector<taskbar::Interval>{{0,100},{180,280}}) return 180;
+    value={weather_ipc::Mode::normal,L"竖向任务栏文字滚动测试",L"状态"};
+    for (int i=0;i<7;++i) {
+        f.root.Measure({48,320});f.root.Arrange({0,0,48,320});f.root.UpdateLayout();
+        shown=state.render(scan.host,taskbar::measure(scan.host),value,0.1);
+    }
+    if (!shown || !state.vertical || !state.screen.animated() || state.screen.elements().size()!=2) return 181;
     state.clear();
     taskbar::TrayRegistry registry;
     taskbar::Mapping second{nullptr,{-1600,900,1600,60},-1600,900,1.25,2};
@@ -131,7 +137,87 @@ int testTaskbar() {
     registry.project(second,boxes);
     if (boxes.size()!=1 || boxes[0].x!=1120 || boxes[0].width!=160) return 178;
     registry.update(&f,{});boxes.clear();registry.project(second,boxes);
-    return boxes.empty()?0:179;
+    if (!boxes.empty()) return 179;
+    // Identical clients without a unique monitor must not acquire an override
+    // or draw over either possible tray, including negative display origins.
+    taskbar::Mapping first{nullptr,{0,900,1600,60},0,900,1.25,1};
+    taskbar::Surface local;
+    local.client={0,0,1280,48};
+    taskbar::trays.update(&f,layout::Box{-200,900,200,60});
+    taskbar::trays.update(&state,layout::Box{1450,900,150,60});
+    taskbar::constrain(local,{first,second});
+    taskbar::trays.update(&f,{});taskbar::trays.update(&state,{});
+    auto plan=taskbar::subtract(local.client,local.native.boxes,false);
+    return local.monitor()==0 && plan.available==std::vector<taskbar::Interval>{{0,1120}}?0:195;
+}
+// No weather subtree, no Explorer HWND, no AutomationId. The same discovery,
+// measurement and display path as the dispatcher must work from a cold start.
+int testTaskbarLocal(bool dots) {
+    Fixture f(false);
+    f.root.Name(L"TaskbarFrame");
+    Grid host,repeater,nested,toggle,app,tray;
+    host.Name(L"RootGrid");
+    tray.Name(L"SystemTrayFrameGrid");tray.Width(40);tray.HorizontalAlignment(HorizontalAlignment::Right);
+    host.Children().Append(tray);
+    f.root.Children().Append(host);
+    f.layoutAt(320);
+    auto early=taskbar::scan(f.root);
+    if (early.host || early.trays.size()!=1) return 182;
+    repeater.Name(L"TaskbarFrameRepeater");
+    host.Children().Append(repeater);
+    f.layoutAt(320);
+    auto scan=taskbar::scan(f.root);
+    if (scan.host!=host || taskbar::measure(host).native.ready()) return 183;
+    nested.Name(L"RootGrid");
+    toggle.Name(L"ExperienceToggleButton");
+    repeater.Children().Append(nested);
+    nested.Children().Append(toggle);
+    Automation::AutomationProperties::SetAutomationId(f.start,L"");
+    f.start.HorizontalAlignment(HorizontalAlignment::Left);f.start.Width(40);
+    f.start.Margin({120,0,0,0});
+    toggle.Children().Append(f.start);
+    app.Name(L"TaskListButton");app.Width(40);app.HorizontalAlignment(HorizontalAlignment::Left);
+    app.Margin({160,0,0,0});repeater.Children().Append(app);
+    f.layoutAt(320);
+    if (taskbar::scan(f.root).host!=host) return 184;
+    auto initial=taskbar::measure(host);
+    if (initial.map || initial.monitor()!=0 || initial.native.start!=f.start || initial.native.task!=app) return 185;
+    taskbar::TaskbarState state;
+    const auto value=dots?weather_ipc::Display{weather_ipc::Mode::mosaic,L"任务栏独立点阵滚动",L""}:
+                          weather_ipc::Display{weather_ipc::Mode::normal,L"Normal scrolling without widgets",L"OK"};
+    auto step=[&] {
+        f.layoutAt(320);
+        auto view=taskbar::measure(host);
+        return state.render(host,view,value,0.1);
+    };
+    auto settle=[&] {
+        for (int i=0;i<8;++i) step();
+        return step();
+    };
+    if (!settle() || state.space.available!=std::vector<taskbar::Interval>{{0,120},{200,280}} ||
+        !state.screen.animated() || state.screen.element().Opacity()!=1) {
+        std::wcerr<<L"Local taskbar display: "<<state.status<<L" samples="<<state.samples<<L"\n";
+        return 186;
+    }
+    auto canvas=state.layer.element();
+    if (canvas.Opacity()!=1 || canvas.IsHitTestVisible() || state.screen.elements().size()!=(dots?1u:2u)) return 187;
+    if (dots) {
+        auto path=trackOf(state.screen.element()).Children().GetAt(0).as<Shapes::Path>();
+        if (!path.Data().as<Media::GeometryGroup>().Children().Size()) return 188;
+    } else if (std::wstring_view(rowText(state.screen,0).Text())!=value.title ||
+               rowText(state.screen,1).Text()!=L"OK") return 189;
+    // Left alignment, then Start temporarily disappears during a template rebuild.
+    f.start.Margin({0,0,0,0});app.Margin({40,0,0,0});
+    if (step() || canvas.Opacity()!=0 || !settle() ||
+        state.space.available!=std::vector<taskbar::Interval>{{80,280}}) return 190;
+    toggle.Visibility(Visibility::Collapsed);
+    if (!settle() || taskbar::measure(host).native.start || state.layer.element()!=canvas) return 191;
+    app.Visibility(Visibility::Collapsed);
+    if (step() || canvas.Opacity()!=0) return 192;
+    app.Visibility(Visibility::Visible);toggle.Visibility(Visibility::Visible);
+    if (!settle() || state.layer.element()!=canvas || host.Children().Size()!=3) return 193;
+    state.clear();
+    return host.Children().Size()==2 && repeater.Children().Size()==2?0:194;
 }
 int testDiscovery() {
     Fixture f;
@@ -704,7 +790,9 @@ int main(int argc,char** argv) {
     try {
         auto manager=Hosting::WindowsXamlManager::InitializeForCurrentThread();
         const std::string_view scenario=argc==2?argv[1]:"collection";
-        const int result=scenario=="taskbar"?testTaskbar():scenario=="vertical"?testVertical():scenario=="left-task-gap"?testLeftTaskGap():scenario=="gap-overlay"?testGapOverlay():scenario=="native-rich"?testNativeRich():scenario=="discovery"?testDiscovery():scenario=="raster"?testRaster():scenario=="peer-fallback"?testPeerFallback():scenario=="read-only"?testReadOnlyWatcher():scenario=="native-baseline"?testNativeBaseline():exercise(scenario);
+        const int result=scenario=="taskbar-local-normal"?testTaskbarLocal(false):
+                         scenario=="taskbar-local-mosaic"?testTaskbarLocal(true):
+                         scenario=="taskbar"?testTaskbar():scenario=="vertical"?testVertical():scenario=="left-task-gap"?testLeftTaskGap():scenario=="gap-overlay"?testGapOverlay():scenario=="native-rich"?testNativeRich():scenario=="discovery"?testDiscovery():scenario=="raster"?testRaster():scenario=="peer-fallback"?testPeerFallback():scenario=="read-only"?testReadOnlyWatcher():scenario=="native-baseline"?testNativeBaseline():exercise(scenario);
         if (result) std::cerr<<"Weather display assertion "<<result<<" failed\n";
         manager.Close(); return result;
     } catch (winrt::hresult_error const& e) {

@@ -35,10 +35,13 @@ void ScanPending(std::shared_ptr<cleanup::Runtime> const& runtime) {
             auto result=taskbar::scan(root);
             Log(L"Taskbar discovery root class="+std::wstring(get_class_name(root).c_str())+
                 L" attempt="+std::to_wstring(attempt)+L" nodes="+std::to_wstring(result.visited)+
-                L" named="+std::to_wstring(result.named)+L" targets="+std::to_wstring(result.targets.size())+
+                L" named="+std::to_wstring(result.named)+L" trays="+std::to_wstring(result.trays.size())+
+                L" host="+(result.host?std::wstring(result.host.Name().c_str()):L"<none>")+
                 L" truncated="+std::to_wstring(result.truncated));
-            for (auto const& target:result.targets) QueueTaskbar(target,runtime);
-            if (!result.targets.empty()) {
+            for (auto const& tray:result.trays) QueueTaskbar(tray,runtime);
+            // A tray may be realized before the task list on the same root.
+            if (result.host) {
+                QueueTaskbar(result.host,runtime);
                 // QueueTaskbar may re-enter visual callbacks. Find the entry again.
                 for (auto& r:state.roots) if (r.node.get()==root) { r.retry.scanned(now,true); break; }
             }
@@ -57,13 +60,18 @@ void QueueRoot(DependencyObject const& root,std::shared_ptr<cleanup::Runtime> co
     auto& state=*LocalTaskbars();
     std::erase_if(state.roots,[](auto const& r){return !r.node.get();});
     for (auto& r:state.roots) if (r.node.get()==root) {
-        if (rearm && r.retry.attempts>=taskbar::Retry::delays.size()) {
+        if (rearm && r.retry.attempts) {
             r.retry.reset(); state.discoveryTimer.Start();
         }
         return;
     }
-    if (state.roots.size()>=128) return;
+    if (state.roots.size()>=128) {
+        if (!rearm) return;
+        // Keep discovery bounded even when Explorer creates many other islands.
+        state.roots.erase(state.roots.begin());
+    }
     state.roots.push_back({make_weak(root),{}});
+    if (rearm) state.rootCursor=state.roots.size()-1;
     if (!state.discoveryTimer) {
         state.discoveryTimer=DispatcherTimer{};
         state.discoveryTimer.Interval(std::chrono::milliseconds(250));
@@ -79,14 +87,19 @@ void ObserveElement(FrameworkElement const& element,bool candidate,bool rootEven
     if (runtime->stopping()) return;
     auto dispatcher=element.Dispatcher();
     if (!runtime->trackUi(reinterpret_cast<uintptr_t>(get_abi(dispatcher)),LocalTaskbars(),[dispatcher] { return ClearDispatcher(dispatcher); })) return;
-    const bool named=candidate || taskbar::candidate(get_class_name(element),element.Name());
+    const auto type=get_class_name(element);
+    const auto name=element.Name();
+    const bool named=candidate || taskbar::candidate(type,name);
     if (named) {
-        Log(L"Taskbar discovery candidate class="+std::wstring(get_class_name(element).c_str())+
-            L" name="+std::wstring(element.Name().c_str()));
-        if (auto target=taskbar::target(element)) QueueTaskbar(target,runtime);
+        Log(L"Taskbar discovery candidate class="+std::wstring(type.c_str())+L" name="+std::wstring(name.c_str()));
+        if (taskbar::trayFrame(type,name)) QueueTaskbar(element,runtime);
+        // A dedicated frame scan is independent of the size of the outer tree.
+        if (taskbar::frame(type,name)) QueueRoot(element,runtime,true);
     }
-    // Every observed root is deduplicated on its own dispatcher, not on the
-    // callback thread. XamlRoot.Content can expose a wider tree than GetParent.
-    QueueRoot(watcher::rootOf(element),runtime,named || rootEvent);
-    if (auto xr=element.XamlRoot()) QueueRoot(xr.Content(),runtime,named || rootEvent);
+    // Decide on a common mount only from a root traversal, never from the
+    // nearest Grid during a button's Add notification.
+    auto xr=element.XamlRoot();
+    auto content=xr?xr.Content():UIElement{nullptr};
+    if (content) QueueRoot(content,runtime,named || rootEvent);
+    if (!content || named) QueueRoot(watcher::rootOf(element),runtime,named || rootEvent);
 }

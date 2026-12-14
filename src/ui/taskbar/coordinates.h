@@ -63,12 +63,17 @@ inline unsigned displayNumber(HWND window) {
     auto i=device.find_last_not_of(L"0123456789");
     return i==device.npos?0:static_cast<unsigned>(wcstoul(info.szDevice+i+1,nullptr,10));
 }
-// Anchor the local XAML coordinate system to the Start button's physical
-// automation bounds. Never infer the monitor from the primary screen origin.
-inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& start,double scale) {
-    auto anchor=screenRect(start);
-    auto local=watcher::bounds(start,host);
+// Screen coordinates are only needed for remote trays and monitor overrides.
+// A clipped or differently scaled peer is not a reliable physical anchor.
+inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& item,double scale,
+                                     std::vector<Mapping>& compatible) {
+    compatible.clear();
+    auto anchor=screenRect(item);
+    auto local=watcher::bounds(item,host);
+    if (anchor && (std::abs(anchor->width-local.width*scale)>2 ||
+                   std::abs(anchor->height-local.height*scale)>2)) anchor.reset();
     std::optional<Mapping> match;
+    bool ambiguous=false;
     for (auto cls:{L"Shell_TrayWnd",L"Shell_SecondaryTrayWnd"}) {
         HWND hwnd=nullptr;
         while ((hwnd=FindWindowExW(nullptr,hwnd,cls,nullptr))) {
@@ -80,18 +85,21 @@ inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& st
             OffsetRect(&r,origin.x,origin.y);
             auto client=pixels(r);
             Mapping m{hwnd,client,client.x,client.y,scale,displayNumber(hwnd)};
+            const bool full=std::abs(client.width-host.ActualWidth()*scale)<=1 &&
+                            std::abs(client.height-host.ActualHeight()*scale)<=1;
+            if (full) compatible.push_back(m);
             if (anchor) {
                 if (!layout::intersect(client,*anchor)) continue;
                 m.x=anchor->x-local.x*scale; m.y=anchor->y-local.y*scale;
             } else {
                 // Without an anchor only a unique full-client match is safe.
-                if (tid!=GetCurrentThreadId() || std::abs(client.width-host.ActualWidth()*scale)>1 ||
-                    std::abs(client.height-host.ActualHeight()*scale)>1) continue;
+                if (!full || tid!=GetCurrentThreadId()) continue;
             }
-            if (match) return {};
+            if (match) ambiguous=true;
             match=m;
         }
     }
+    if (ambiguous) return {};
     return match;
 }
 // Separate XAML dispatchers share physical rectangles only. Never dereference
@@ -111,7 +119,8 @@ struct TrayRegistry {
         std::erase_if(entries,[&](auto const& pair){return now-pair.second.time>std::chrono::seconds(1);});
         for (auto const& [key,e]:entries) {
             if (auto cut=layout::intersect(m.client,e.box)) {
-                if (cut->width>=m.client.width-1 && cut->height>=m.client.height-1) continue;
+                if (m.client.height>m.client.width ? cut->height>=m.client.height-1 :
+                                                     cut->width>=m.client.width-1) continue;
                 boxes.push_back(m.local(*cut));
             }
         }
@@ -120,13 +129,52 @@ struct TrayRegistry {
 inline TrayRegistry trays;
 inline void addTray(Mapping const& m,std::vector<layout::Box>& boxes) {
     trays.project(m,boxes);
+    if (!m.hwnd) return;
     // The native tray window also covers islands without an automation peer.
     for (auto cls:{L"TrayNotifyWnd",L"ClockButton",L"TrayShowDesktopButtonWClass"}) {
         HWND child=nullptr;
         while ((child=FindWindowExW(m.hwnd,child,cls,nullptr))) {
             RECT r{};
-            if (IsWindowVisible(child) && GetWindowRect(child,&r)) boxes.push_back(m.local(pixels(r)));
+            if (IsWindowVisible(child) && GetWindowRect(child,&r))
+                if (auto cut=layout::intersect(m.client,pixels(r))) boxes.push_back(m.local(*cut));
         }
     }
+}
+
+struct Surface {
+    layout::Box client{};
+    Occupancy native;
+    std::optional<Mapping> map;
+    unsigned monitor() const {return map?map->monitor:0;}
+};
+inline void constrain(Surface& view,std::vector<Mapping> const& compatible) {
+    if (view.map) {
+        if (auto clip=layout::intersect(view.client,view.map->local(view.map->client))) {
+            view.client=*clip;
+            addTray(*view.map,view.native.boxes);
+            return;
+        }
+        view.map.reset();
+    }
+    // With several identical taskbars we cannot route a per-monitor message.
+    // Reserve the union of their measured tray intervals for broadcast text.
+    for (auto const& m:compatible) addTray(m,view.native.boxes);
+}
+inline Surface measure(Grid const& host) {
+    Surface view;
+    if (!host || !watcher::visible(host) || !layout::validSize(host.ActualWidth(),host.ActualHeight()))
+        return view;
+    view.client={0,0,host.ActualWidth(),host.ActualHeight()};
+    collect(host,host,view.native);
+    if (!view.native.ready()) return view;
+    auto xr=host.XamlRoot();
+    if (!xr || !layout::positive(xr.RasterizationScale())) return view;
+    const auto scale=xr.RasterizationScale();
+    std::vector<Mapping> compatible;
+    view.map=locate(host,view.native.start?view.native.start:view.native.task,scale,compatible);
+    if (!view.map && view.native.start && view.native.task && view.native.task!=view.native.start)
+        view.map=locate(host,view.native.task,scale,compatible);
+    constrain(view,compatible);
+    return view;
 }
 }

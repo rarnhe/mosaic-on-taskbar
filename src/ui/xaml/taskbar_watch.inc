@@ -82,28 +82,19 @@ private:
             return;
         }
         auto host=element.try_as<Grid>();
-        if (!host || !watcher::visible(host) || !host.XamlRoot()) {state.hide();return;}
-
-        taskbar::Occupancy native;
-        taskbar::collect(host,host,native);
-        if (!native.complete || !native.start) {state.hide();return;}
-        auto map=taskbar::locate(host,native.start,host.XamlRoot().RasterizationScale());
-        if (!map) {
-            state.hide();
-            if (lastStatus!=L"unmapped") {Log(L"Taskbar: waiting for an unambiguous screen anchor");lastStatus=L"unmapped";}
-            return;
-        }
-        if (state.hwnd!=map->hwnd) {state.clear();state.hwnd=map->hwnd;}
-        taskbar::addTray(*map,native.boxes);
-        auto value=owner->display(map->monitor);
+        const auto view=taskbar::measure(host);
+        auto value=owner->display(view.monitor());
         const double dt=lastFrame==Clock::time_point{}?0:(std::min)(0.25,std::chrono::duration<double>(now-lastFrame).count());
         lastFrame=now;
-        const bool shown=state.render(host,map->local(map->client),native,value,dt);
-        auto status=std::wstring(L"Taskbar DISPLAY")+std::to_wstring(map->monitor)+
-            L" occupied="+std::to_wstring(state.space.occupied.size())+
-            L" gaps="+std::to_wstring(state.space.available.size())+
-            L" visible="+std::to_wstring(shown);
-        if (auto best=state.space.widest()) status+=L" range="+std::to_wstring(best->first)+L".."+std::to_wstring(best->last);
+        const bool shown=state.render(host,view,std::move(value),dt);
+        std::wostringstream line;
+        line<<L"Taskbar "<<(view.map?L"DISPLAY"+std::to_wstring(view.monitor()):L"local")
+            <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
+            <<L" start="<<bool(view.native.start)<<L" task="<<bool(view.native.task)
+            <<L" occupied="<<state.space.occupied.size()<<L" gaps="<<state.space.available.size()
+            <<L" visible="<<shown<<L" status="<<state.status;
+        if (auto best=state.space.widest()) line<<L" range="<<best->first<<L".."<<best->last;
+        auto status=line.str();
         if (status!=lastStatus) {lastStatus=status;Log(status);}
     }
 };

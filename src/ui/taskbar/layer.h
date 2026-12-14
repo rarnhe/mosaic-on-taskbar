@@ -51,6 +51,7 @@ struct TaskbarState {
     std::optional<layout::Box> pending;
     unsigned samples=0;
     bool vertical=false;
+    const wchar_t* status=L"idle";
     void hide() {
         samples=0;
         pending.reset();
@@ -60,37 +61,48 @@ struct TaskbarState {
     void clear() {
         hide();screen.remove();layer.detach();hwnd=nullptr;space={};
     }
-    bool render(Grid const& host,layout::Box client,Occupancy const& native,
-                weather_ipc::Display value,double dt) {
-        if (value.empty()) {clear();return false;}
-        if (!native.complete || !native.start || !layer.ensure(host)) {hide();return false;}
+    bool render(Grid const& host,Surface const& view,weather_ipc::Display value,double dt) {
+        if (value.empty()) {clear();status=L"no text";return false;}
+        if (view.map) {
+            if (hwnd && hwnd!=view.map->hwnd) clear();
+            hwnd=view.map->hwnd;
+        }
+        const auto& native=view.native;
+        const auto client=view.client;
+        space={};
+        auto wait=[&](const wchar_t* why) {hide();status=why;return false;};
+        if (!layout::validSize(client.width,client.height)) return wait(L"host not laid out");
+        if (!native.complete) return wait(L"native scan truncated");
+        if (!native.ready()) return wait(L"waiting for taskbar controls");
+        if (!layer.ensure(host)) return wait(L"another overlay present");
         auto canvas=layer.element();
         auto mount=watcher::bounds(canvas,host);
         auto usable=layout::intersect(mount,client);
-        if (!usable) {hide();return false;}
+        if (!usable) return wait(L"waiting for canvas layout");
         auto clipped=watcher::finishRegion(canvas,layout::Box{usable->x-mount.x,usable->y-mount.y,usable->width,usable->height});
-        if (!clipped) {hide();return false;}
+        if (!clipped) return wait(L"canvas clipped");
         auto box=clipped->area;
         box.x+=mount.x;box.y+=mount.y;
         const bool up=client.height>client.width;
         space=subtract(box,native.boxes,up);
         auto best=space.widest();
-        if (!best) {hide();return false;}
+        if (!best) return wait(L"no free interval");
         auto selected=layout::flow(box,up);
         selected.x=best->first;selected.width=best->length();
         selected=layout::flow(selected,up);
         selected.x-=mount.x;selected.y-=mount.y;
         auto region=watcher::finishRegion(canvas,selected);
-        if (!region) {hide();return false;}
+        if (!region) return wait(L"interval clipped");
         const auto b=region->area;
         if (!pending || vertical!=up || pending->x!=b.x || pending->y!=b.y ||
             pending->width!=b.width || pending->height!=b.height) {
             hide();pending=b;vertical=up;
         }
-        if (samples<4 && ++samples<4) return false;
+        if (samples<4 && ++samples<4) {status=L"measuring stable interval";return false;}
         region->sharedOverlay=true;region->taskbarHost=true;region->vertical=up;
         if (value.mode==weather_ipc::Mode::nativeText) value.mode=weather_ipc::Mode::normal;
         const bool shown=screen.draw(*region,host,value,dt);
+        status=screen.status();
         if (canvas.Opacity()!=(shown?1:0)) canvas.Opacity(shown?1:0);
         return shown;
     }

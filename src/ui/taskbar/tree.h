@@ -13,84 +13,123 @@ inline bool trayFrame(std::wstring_view type,std::wstring_view name) {
     return type==L"SystemTray.SystemTrayFrame" || type==L"SystemTray.SysTrayFrame" || name==L"SystemTrayFrame" ||
            name==L"SystemTrayFrameGrid" || name==L"TrayFrame";
 }
-inline bool candidate(std::wstring_view type,std::wstring_view name) {
-    return watcher::startIdentity(name,type) || name==L"TaskbarFrameRepeater" ||
-        type==L"Taskbar.TaskbarFrame" || name==L"TaskbarFrame" || trayFrame(type,name);
+inline bool frame(std::wstring_view type,std::wstring_view name) {
+    return type==L"Taskbar.TaskbarFrame" || name==L"TaskbarFrame";
 }
-inline FrameworkElement target(FrameworkElement const& item) {
-    auto type=winrt::get_class_name(item);
-    auto name=item.Name();
-    if (trayFrame(type,name)) return item;
-    if (!watcher::startIdentity(name,type,Automation::AutomationProperties::GetAutomationId(item))) return nullptr;
-    Grid best{nullptr};
-    for (auto n=watcher::parent(item);n;n=watcher::parent(n)) {
-        if (auto g=n.try_as<Grid>();g && g.Name()!=L"TaskbarFrameRepeater") {
-            best=g;
-            if (g.Name()==L"RootGrid") return g;
-        }
-        if (winrt::get_class_name(n)==L"Taskbar.TaskbarFrame") break;
-    }
-    return best;
+inline bool startButton(std::wstring_view name,std::wstring_view type,std::wstring_view id) {
+    return watcher::startIdentity(name,type,id) || (name==L"LaunchListButton" && id.empty());
+}
+inline bool candidate(std::wstring_view type,std::wstring_view name) {
+    return startButton(name,type,{}) || frame(type,name) || name==L"TaskbarFrameRepeater" ||
+        trayFrame(type,name) || type.starts_with(L"Taskbar.TaskListButton") ||
+        type.starts_with(L"Taskbar.TaskListLabeledButton");
 }
 struct ScanResult {
     unsigned visited=0,named=0,truncated=0;
-    std::vector<FrameworkElement> targets;
+    Grid host{nullptr};
+    std::vector<FrameworkElement> trays;
 };
-inline void discover(DependencyObject const& node,ScanResult& result,unsigned depth,Grid ancestor=nullptr) {
+// Follow the actual traversal path: parent APIs may be incomplete in an Island.
+// Select the shared Grid above the repeater, never a button template's RootGrid.
+struct Branch {
+    Grid grid{nullptr};
+    bool inFrame=false,firstGrid=false;
+    void consider(Grid const& next) {
+        auto length=[](Grid const& g) {return (std::max)(g.ActualWidth(),g.ActualHeight());};
+        if (firstGrid || !grid || length(next)>length(grid) ||
+            (length(next)==length(grid) && next.Name()==L"RootGrid" && grid.Name()!=L"RootGrid"))
+            grid=next;
+        firstGrid=false;
+    }
+};
+inline void discover(DependencyObject const& node,ScanResult& result,unsigned depth,Branch path={}) {
     if (!node || depth>80 || result.visited>=4096) {++result.truncated;return;}
     ++result.visited;
     if (auto e=node.try_as<FrameworkElement>()) {
-        if (e.Name()==layerName) return;
-        // An Island may expose logical children before parent pointers work.
-        // Keep the actual traversal ancestor for this branch of the scan.
-        if (auto g=e.try_as<Grid>();g && g.Name()!=L"TaskbarFrameRepeater" &&
-            (!ancestor || g.Name()==L"RootGrid")) ancestor=g;
-        auto host=target(e);
-        if (ancestor && watcher::startIdentity(e.Name(),winrt::get_class_name(e),
-            Automation::AutomationProperties::GetAutomationId(e))) host=ancestor;
-        if (host) {
+        const auto name=e.Name();
+        if (name==layerName) return;
+        const auto type=winrt::get_class_name(e);
+        if (trayFrame(type,name)) {
             ++result.named;
-            if (std::find(result.targets.begin(),result.targets.end(),host)==result.targets.end())
-                result.targets.push_back(host);
+            result.trays.push_back(e);
+            return;
         }
+        if (frame(type,name)) {
+            path.inFrame=true;
+            path.firstGrid=true;
+        }
+        const bool repeater=name==L"TaskbarFrameRepeater";
+        const auto id=Automation::AutomationProperties::GetAutomationId(e);
+        const bool start=startButton(name,type,id);
+        const bool app=watcher::taskIconIdentity(name,type,id) &&
+            (path.inFrame || std::wstring_view(type).starts_with(L"Taskbar.TaskList"));
+        if (repeater || start || app) {
+            ++result.named;
+            if (path.grid && (!result.host || repeater)) result.host=path.grid;
+            // Its children cannot be better mount points. Occupancy is read
+            // separately on every layout tick, even if items arrive later.
+            if (path.grid) return;
+        }
+        if (!repeater && !start && !app)
+            if (auto g=e.try_as<Grid>()) path.consider(g);
     }
-    watcher::children(node,[&](auto const& c){discover(c,result,depth+1,ancestor);});
+    watcher::children(node,[&](auto const& c){discover(c,result,depth+1,path);});
 }
 inline ScanResult scan(DependencyObject const& node) {
     ScanResult result;discover(node,result,0);return result;
 }
 struct Occupancy {
     std::vector<layout::Box> boxes;
-    FrameworkElement start{nullptr};
+    FrameworkElement start{nullptr},task{nullptr};
     unsigned budget=4096;
     bool complete=true;
+    bool ready() const { return complete && (start || task); }
 };
-inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out,unsigned depth=0) {
+inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out,
+                    unsigned depth=0,bool inRepeater=false) {
     if (!node || !out.complete) return;
     if (depth>80 || !out.budget) {out.complete=false;return;}
     --out.budget;
-    if (auto e=node.try_as<FrameworkElement>()) {
-        auto name=e.Name();
-        if (name==layerName || e.Visibility()!=Visibility::Visible) return;
-        auto type=winrt::get_class_name(e);
-        auto id=Automation::AutomationProperties::GetAutomationId(e);
-        const bool start=watcher::startIdentity(name,type,id);
-        const bool tray=trayFrame(type,name);
-        auto box=watcher::bounds(e,host);
-        bool wrapper=tray && box.width>=host.ActualWidth()-0.5 && box.height>=host.ActualHeight()-0.5;
-        bool occupied=start || WeatherButton(type) || name==L"AugmentedEntryPointButton" ||
-            name==L"WidgetsButton" || name==L"SearchBox" || name==L"ShowDesktopButton" ||
-            watcher::taskIconIdentity(name,type,id) || (tray && !wrapper) ||
-            (std::wstring_view(type).starts_with(L"SystemTray.") && !wrapper && !e.try_as<Panel>()) ||
-            (e.IsHitTestVisible() && e.try_as<Primitives::ButtonBase>());
-        if (occupied && layout::validSize(box.width,box.height)) {
-            // Transparent hit targets are occupied too. Skip the decoration below a known button.
-            out.boxes.push_back(box);
-            if (start) out.start=e;
-            return;
-        }
+    auto descend=[&] {
+        watcher::children(node,[&](auto const& c){collect(c,host,out,depth+1,inRepeater);});
+    };
+    const auto e=node.try_as<FrameworkElement>();
+    if (!e) return descend();
+    const auto name=e.Name();
+    if (name==layerName || e.Visibility()!=Visibility::Visible) return;
+    const auto type=winrt::get_class_name(e);
+    if (name==L"TaskbarFrameRepeater") inRepeater=true;
+    if (e==host || frame(type,name) || name==L"TaskbarFrameRepeater") return descend();
+
+    const auto id=Automation::AutomationProperties::GetAutomationId(e);
+    const bool start=startButton(name,type,id);
+    const bool tray=trayFrame(type,name) ||
+        (std::wstring_view(type).starts_with(L"SystemTray.") && !e.try_as<Panel>());
+    const bool widget=WeatherButton(type) || name==L"AugmentedEntryPointButton" || name==L"WidgetsButton";
+    const bool button=e.IsHitTestVisible() && e.try_as<Primitives::ButtonBase>();
+    const bool task=watcher::taskIconIdentity(name,type,id);
+    if (!start && !task && !tray && !widget && !button && name!=L"SearchBox" && name!=L"ShowDesktopButton")
+        return descend();
+
+    const auto b=watcher::bounds(e,host);
+    if (!layout::validSize(b.width,b.height)) return descend();
+    const bool full=host.ActualHeight()>host.ActualWidth() ?
+        b.height>=host.ActualHeight()-0.5 : b.width>=host.ActualWidth()-0.5;
+    if (tray && full) return descend();
+    if (start) out.start=e;
+    else if (!widget && !tray && !full && !out.task && (task || (button && inRepeater))) out.task=e;
+
+    // Look through generic buttons and toggles for nested Start/app controls.
+    // A full-bar wrapper must not consume all the space between its children.
+    const bool toggle=name==L"ExperienceToggleButton" || type==L"Taskbar.ExperienceToggleButton";
+    if (!start && !widget && !tray && (toggle || (button && !task) || full)) {
+        const auto before=out.boxes.size();
+        descend();
+        if (full && out.boxes.size()>before) return;
+        out.boxes.resize(before);
     }
-    watcher::children(node,[&](auto const& c){ collect(c,host,out,depth+1); });
+    // Preserve the outer hit area, including transparent interactive padding.
+    out.boxes.push_back(b);
 }
 struct Retry {
     using Clock=std::chrono::steady_clock;
