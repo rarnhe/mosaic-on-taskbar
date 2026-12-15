@@ -52,19 +52,15 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 ~~~powershell
 .\Weather_Start.exe "深圳天气晴朗"
 .\Weather_Start.exe "CPU" "25%"
-.\Weather_Start.exe --monitor 2 "第二块屏幕"
-.\Weather_Start.exe --monitor 1 "标题" "内容"
-.\Weather_Start.exe --monitor 2
 .\Weather_Start.exe
 ~~~
 
-一个字段使用 Mosaic，两个字段使用 Normal，空内容清除。N 取系统设备名 DISPLAYN 的数字部分。指定显示器时仅更新该屏，未指定时同步所有屏幕并清空单屏覆盖。可用 WeatherXaml.log 中的 DISPLAY 编号核对。消息接收成功不保证实际显示。Explorer 重启后需要重新发送。
+一个字段使用 Mosaic，两个字段使用 Normal，空内容清除。全局只保存一份内容，由主屏开始按钮控制显示。消息接收成功不保证实际显示。Explorer 重启后需要重新发送。
 
 ## 布局与限制
 
 从任务栏框架、图标列表或开始按钮定位共享 Grid。启动时若只发现托盘，继续等待图标列表。只要测量到开始按钮或任务按钮，就可以计算空间，无需天气控件或开始按钮的特定自动化 ID。每条任务栏独立扫描语义按钮、可点击控件、可选的小组件和托盘。先将矩形投影到任务栏长轴，再裁剪、排序、合并，计算全部剩余区间。最长区间稳定四次后显示，等长优先起点较小者。空间变化时先隐藏再重测。只修改自有不可命中的 Canvas 和子控件，保留祖先裁剪。
 
-默认在 Grid 自身坐标中布局，用开始按钮或任务按钮的屏幕坐标关联主、副任务栏 HWND。独立 XAML 根的托盘和原生托盘窗口通过屏幕矩形参与计算。跨线程仅共享限时有效的数字矩形。无法唯一匹配窗口时，仍显示发给所有屏幕的内容，并避开尺寸匹配的候选任务栏上已测到的托盘范围。此时不会猜测 `--monitor` 的屏幕编号。Explorer 的内部类名可能随系统版本或第三方任务栏变化，独立托盘未提供可识别矩形时可能无法完整排除。未验证真实 Explorer 多屏效果。
 
 Normal 使用主题颜色和独立 TextBlock。Mosaic 保留 DirectWrite、2×2 物理像素灯点和 1px 间距。竖向任务栏正立排列、自下向上滚动。
 
@@ -80,11 +76,11 @@ Normal 使用主题颜色和独立 TextBlock。Mosaic 保留 DirectWrite、2×2 
 Get-Content .\WeatherXaml.log -Tail 100 | Select-String "Taskbar|HRESULT"
 ~~~
 
-日志中 `Taskbar local` 表示使用本地 XAML 坐标，`Taskbar DISPLAYN` 表示已匹配屏幕。查看 `status`、`gaps` 和 `range` 定位布局问题。`visible=1` 只表示显示层已完成放置，实际可见性需要目视确认。
+日志中 `Taskbar local` 表示使用本地 XAML 坐标，`Taskbar primary/secondary` 表示已匹配屏幕。查看 `status`、`gaps` 和 `range` 定位布局问题。`visible=1` 只表示显示层已完成放置，实际可见性需要目视确认。
 
 1. 关闭小组件后冷启动，分别发送单字段、双字段内容。再打开小组件，检查重排和点击穿透。
 2. 切换居中和靠左，增减图标，展开搜索框，检查图标、托盘和显示层不重叠。
-3. 双屏使用不同缩放比例，给每屏发送不同内容，测试拔插副屏及横竖切换。
+3. 双屏使用不同缩放比例，测试拔插副屏及横竖切换。
 4. 运行卸载工具，确认只清理自有控件。重启 Explorer 后重新发送并检查恢复。
 
 ## 4. 产物、卸载与诊断

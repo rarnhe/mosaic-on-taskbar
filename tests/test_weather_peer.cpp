@@ -130,7 +130,7 @@ int testTaskbar() {
     if (!shown || !state.vertical || !state.screen.animated() || state.screen.elements().size()!=2) return 181;
     state.clear();
     taskbar::TrayRegistry registry;
-    taskbar::Mapping second{nullptr,{-1600,900,1600,60},-1600,900,1.25,2};
+    taskbar::Mapping second{nullptr,{-1600,900,1600,60},-1600,900,1.25,false};
     registry.update(&f,layout::Box{-200,900,200,60});
     registry.update(&state,layout::Box{1700,900,220,60});
     std::vector<layout::Box> boxes;
@@ -138,9 +138,9 @@ int testTaskbar() {
     if (boxes.size()!=1 || boxes[0].x!=1120 || boxes[0].width!=160) return 178;
     registry.update(&f,{});boxes.clear();registry.project(second,boxes);
     if (!boxes.empty()) return 179;
-    // Identical clients without a unique monitor must not acquire an override
+    // Identical clients without a unique mapping must not guess their order
     // or draw over either possible tray, including negative display origins.
-    taskbar::Mapping first{nullptr,{0,900,1600,60},0,900,1.25,1};
+    taskbar::Mapping first{nullptr,{0,900,1600,60},0,900,1.25,true};
     taskbar::Surface local;
     local.client={0,0,1280,48};
     taskbar::trays.update(&f,layout::Box{-200,900,200,60});
@@ -148,7 +148,7 @@ int testTaskbar() {
     taskbar::constrain(local,{first,second});
     taskbar::trays.update(&f,{});taskbar::trays.update(&state,{});
     auto plan=taskbar::subtract(local.client,local.native.boxes,false);
-    return local.monitor()==0 && plan.available==std::vector<taskbar::Interval>{{0,1120}}?0:195;
+    return !local.map && plan.available==std::vector<taskbar::Interval>{{0,1120}}?0:195;
 }
 // No weather subtree, no Explorer HWND, no AutomationId. The same discovery,
 // measurement and display path as the dispatcher must work from a cold start.
@@ -181,7 +181,7 @@ int testTaskbarLocal(bool dots) {
     f.layoutAt(320);
     if (taskbar::scan(f.root).host!=host) return 184;
     auto initial=taskbar::measure(host);
-    if (initial.map || initial.monitor()!=0 || initial.native.start!=f.start || initial.native.task!=app) return 185;
+    if (initial.map || initial.native.start!=f.start || initial.native.task!=app) return 185;
     taskbar::TaskbarState state;
     const auto value=dots?weather_ipc::Display{weather_ipc::Mode::mosaic,L"任务栏独立点阵滚动",L""}:
                           weather_ipc::Display{weather_ipc::Mode::normal,L"Normal scrolling without widgets",L"OK"};

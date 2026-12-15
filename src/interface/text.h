@@ -3,7 +3,6 @@
 #include <string>
 #include <string_view>
 #include <mutex>
-#include <map>
 #include <cstddef>
 #include <cstring>
 #include <utility>
@@ -15,7 +14,6 @@ inline constexpr wchar_t windowClass[]=L"MosaicOnTaskbar.Display.v1";
 inline constexpr ULONG_PTR textMessage=0x57535431; // WST1
 inline constexpr ULONG_PTR displayMessage=0x57535432; // WST2
 
-inline constexpr ULONG_PTR monitorMessage=0x57535433; // WST3: display number + WST2
 inline constexpr size_t maxUnits=512; // UTF-16 code units, excluding terminator
 
 inline bool valid(std::wstring_view value) {
@@ -46,35 +44,27 @@ inline bool validDisplay(Display const& d) {
 class TextState {
     mutable std::mutex mutex;
     Display value;
-    std::map<unsigned,Display> overrides;
 public:
     std::wstring snapshot() const {
         std::lock_guard lock(mutex);
         return value.title;
     }
-    Display display(unsigned monitor=0) const {
+    Display display() const {
         std::lock_guard lock(mutex);
-        auto it=overrides.find(monitor);
-        return it==overrides.end()?value:it->second;
+        return value;
     }
     bool receive(COPYDATASTRUCT const* data) {
         if (!data || !data->lpData || data->cbData<sizeof(wchar_t) ||
-            data->cbData>(2*maxUnits+4)*sizeof(wchar_t) || data->cbData%sizeof(wchar_t)) return false;
+            data->cbData>(2*maxUnits+3)*sizeof(wchar_t) || data->cbData%sizeof(wchar_t)) return false;
         std::wstring next(data->cbData/sizeof(wchar_t),L'\0');
         std::memcpy(next.data(),data->lpData,data->cbData);
         if (next.back()!=L'\0') return false;
         Display decoded;
-        unsigned monitor=0;
-        if (data->dwData==monitorMessage) {
-            monitor=next.front();
-            if (!monitor || monitor>999) return false;
-            next.erase(0,1);
-        }
         if (data->dwData==textMessage) {
             next.pop_back();
             if (!valid(next)) return false;
             decoded.title=std::move(next);
-        } else if (data->dwData==displayMessage || monitor) {
+        } else if (data->dwData==displayMessage) {
             if (next.size()<3) return false;
             decoded.mode=static_cast<Mode>(next[0]);
             const auto split=next.find(L'\0',1);
@@ -84,8 +74,7 @@ public:
             if (!validDisplay(decoded)) return false;
         } else return false;
         std::lock_guard lock(mutex);
-        if (monitor) overrides[monitor]=std::move(decoded);
-        else { overrides.clear();value=std::move(decoded); }
+        value=std::move(decoded);
         return true;
     }
 };
@@ -142,13 +131,11 @@ inline SendResult sendToProcess(DWORD ownerPid,std::wstring_view text) {
     COPYDATASTRUCT data{textMessage,static_cast<DWORD>((payload.size()+1)*sizeof(wchar_t)),payload.data()};
     return sendPayload(ownerPid,data);
 }
-inline SendResult sendDisplay(DWORD ownerPid,Display const& d,unsigned monitor=0) {
-    if (monitor>999) return SendResult::rejected;
+inline SendResult sendDisplay(DWORD ownerPid,Display const& d) {
     if (!validDisplay(d)) return SendResult::rejected;
     std::wstring payload(1,static_cast<wchar_t>(d.mode));
     payload+=d.title; payload+=L'\0'; payload+=d.message;
-    if (monitor) payload.insert(payload.begin(),static_cast<wchar_t>(monitor));
-    COPYDATASTRUCT data{monitor?monitorMessage:displayMessage,static_cast<DWORD>((payload.size()+1)*sizeof(wchar_t)),payload.data()};
+    COPYDATASTRUCT data{displayMessage,static_cast<DWORD>((payload.size()+1)*sizeof(wchar_t)),payload.data()};
     return sendPayload(ownerPid,data);
 }
 inline SendResult sendDisplay(Display const& d) {

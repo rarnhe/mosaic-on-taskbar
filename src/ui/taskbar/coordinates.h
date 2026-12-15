@@ -1,5 +1,6 @@
 #pragma once
 #include "tree.h"
+#include "../../interface/text.h"
 #include <winrt/Windows.UI.Xaml.Automation.Peers.h>
 #include <mutex>
 #include <map>
@@ -53,17 +54,9 @@ struct Mapping {
     HWND hwnd{};
     layout::Box client{};
     double x=0,y=0,scale=1;
-    unsigned monitor=0;
+    bool primary=false;
     layout::Box local(layout::Box rect) const {return fromScreen(rect,x,y,scale);}
 };
-inline unsigned displayNumber(HWND window) {
-    MONITORINFOEXW info{};info.cbSize=sizeof(info);
-    if (!GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONULL),&info)) return 0;
-    std::wstring_view device(info.szDevice);
-    auto i=device.find_last_not_of(L"0123456789");
-    return i==device.npos?0:static_cast<unsigned>(wcstoul(info.szDevice+i+1,nullptr,10));
-}
-// Screen coordinates are only needed for remote trays and monitor overrides.
 // A clipped or differently scaled peer is not a reliable physical anchor.
 inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& item,double scale,
                                      std::vector<Mapping>& compatible) {
@@ -84,7 +77,7 @@ inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& it
                 !GetClientRect(hwnd,&r) || !ClientToScreen(hwnd,&origin)) continue;
             OffsetRect(&r,origin.x,origin.y);
             auto client=pixels(r);
-            Mapping m{hwnd,client,client.x,client.y,scale,displayNumber(hwnd)};
+            Mapping m{hwnd,client,client.x,client.y,scale,hwnd==FindWindowW(L"Shell_TrayWnd",nullptr)};
             const bool full=std::abs(client.width-host.ActualWidth()*scale)<=1 &&
                             std::abs(client.height-host.ActualHeight()*scale)<=1;
             if (full) compatible.push_back(m);
@@ -145,7 +138,12 @@ struct Surface {
     layout::Box client{};
     Occupancy native;
     std::optional<Mapping> map;
-    unsigned monitor() const {return map?map->monitor:0;}
+    bool primary() const {
+        if (map) return map->primary;
+        // A lone taskbar can render locally even without automation peers.
+        return weather_ipc::taskbarPid()==GetCurrentProcessId() &&
+            !FindWindowW(L"Shell_SecondaryTrayWnd",nullptr);
+    }
 };
 inline void constrain(Surface& view,std::vector<Mapping> const& compatible) {
     if (view.map) {
@@ -156,7 +154,6 @@ inline void constrain(Surface& view,std::vector<Mapping> const& compatible) {
         }
         view.map.reset();
     }
-    // With several identical taskbars we cannot route a per-monitor message.
     // Reserve the union of their measured tray intervals for broadcast text.
     for (auto const& m:compatible) addTray(m,view.native.boxes);
 }

@@ -84,7 +84,7 @@ int wmain(int argc,wchar_t** argv){
     }
     using namespace weather_ipc;
     if (command.action==Action::usage) {
-        std::wcerr << L"Usage: Weather_Start.exe [--monitor N] [\"mosaic text\" | \"Title\" \"Message\"]\nUse WeatherXamlUnload.exe to remove the greeting.\n";
+        std::wcerr << L"Usage: Weather_Start.exe [\"mosaic text\" | \"Title\" \"Message\"]\nUse WeatherXamlUnload.exe to remove the greeting.\n";
         return 2;
     }
     if (command.action==Action::invalid) {

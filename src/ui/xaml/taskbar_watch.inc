@@ -65,7 +65,7 @@ private:
     std::wstring lastStatus;
     void pause() { timer.Stop(); running=false; }
     void resetLayout() {
-        pause();state.clear();taskbar::trays.update(this,{});
+        pause();taskbar::session.remove(this);state.clear();taskbar::trays.update(this,{});
         lastFrame={};retryAfter={};lastStatus.clear();
     }
     void layoutChanged() { if (!changing && !suspended) start(); }
@@ -83,12 +83,16 @@ private:
         }
         auto host=element.try_as<Grid>();
         const auto view=taskbar::measure(host);
-        auto value=owner->display(view.monitor());
+        const bool primary=view.primary();
+        const bool activeStart=taskbar::session.observe(this,primary,
+            view.native.complete && view.native.start,now);
+        auto value=owner->display();
         const double dt=lastFrame==Clock::time_point{}?0:(std::min)(0.25,std::chrono::duration<double>(now-lastFrame).count());
         lastFrame=now;
-        const bool shown=state.render(host,view,std::move(value),dt);
+        if (!activeStart) {state.clear();state.status=L"waiting for primary StartButton";}
+        const bool shown=activeStart && state.render(host,view,std::move(value),dt);
         std::wostringstream line;
-        line<<L"Taskbar "<<(view.map?L"DISPLAY"+std::to_wstring(view.monitor()):L"local")
+        line<<L"Taskbar "<<(primary?L"primary":view.map?L"secondary":L"local")
             <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
             <<L" start="<<bool(view.native.start)<<L" task="<<bool(view.native.task)
             <<L" occupied="<<state.space.occupied.size()<<L" gaps="<<state.space.available.size()

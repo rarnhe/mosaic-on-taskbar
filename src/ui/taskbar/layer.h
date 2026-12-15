@@ -1,5 +1,6 @@
 #pragma once
 #include "coordinates.h"
+#include "session.h"
 #include "../shared/display.h"
 
 namespace taskbar {

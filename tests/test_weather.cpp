@@ -1,3 +1,4 @@
+#include "../src/ui/taskbar/session.h"
 #include "../src/ui/taskbar/intervals.h"
 #include "../src/ui/watcher/weather_state.h"
 #include "../src/ui/watcher/gap_stability.h"
@@ -10,6 +11,20 @@
 int main(int argc, char** argv) {
     using namespace layout;
     const std::string_view scenario=argc==2?argv[1]:"";
+    if (scenario=="session") {
+        taskbar::Session session;
+        auto now=std::chrono::steady_clock::now();
+        int first=0,second=1;
+        if (session.observe(&second,false,true,now) || session.observe(&first,true,false,now)) return 90;
+        if (!session.observe(&first,true,true,now) || !session.observe(&second,false,false,now)) return 91;
+        if (session.observe(&first,true,false,now)) return 92;
+        session.observe(&first,true,true,now);
+        session.observe(&second,true,true,now);
+        session.remove(&first);
+        if (!session.observe(&first,false,true,now) ||
+            session.observe(&first,false,true,now+std::chrono::seconds(3))) return 93;
+        return 0;
+    }
     if (scenario=="free-space") {
         using namespace taskbar;
         const Box t{10,0,300,48};
