@@ -47,7 +47,7 @@ public:
 struct TaskbarState {
     HWND hwnd{};
     Layer layer;
-    display::Screen screen;
+    std::vector<display::Screen> screens;
     Space space;
     std::vector<Section> pending;
     Plan plan;
@@ -58,12 +58,17 @@ struct TaskbarState {
         samples=0;
         pending.clear();band.remove(this);plan={};
         if (auto canvas=layer.element()) canvas.Opacity(0);
-        screen.hide();
+        for (auto& screen:screens) screen.hide();
+    }
+    void discard() {
+        for (auto& screen:screens) screen.remove();
+        screens.clear();
     }
     void clear() {
-        hide();screen.remove();layer.detach();hwnd=nullptr;space={};
+        hide();discard();layer.detach();hwnd=nullptr;space={};
     }
-    bool render(Grid const& host,Surface const& view,weather_ipc::Display value,double dt) {
+    bool render(Grid const& host,Surface const& view,weather_ipc::Display value,double dt,
+                Band::Clock::time_point epoch={}) {
         if (value.empty()) {clear();status=L"no text";return false;}
         if (view.map) {
             if (hwnd && hwnd!=view.map->hwnd) clear();
@@ -101,17 +106,37 @@ struct TaskbarState {
         if (areas.empty()) return wait(L"no free interval");
         if (pending!=areas) {
             hide();
-            if (!screen.elements().empty()) screen.remove();
+            discard();
             pending=std::move(areas);vertical=up;
         }
         if (samples<4 && ++samples<4) {status=L"measuring stable intervals";return false;}
         plan=band.publish(this,view.origin(),pending);
         if (plan.local.empty()) return wait(L"duplicate taskbar host");
-        const auto best=std::max_element(pending.begin(),pending.end(),[](auto a,auto b){return a.length<b.length;});
-        watcher::Region region{canvas,best->box(),best->scale,true,true,up};
         if (value.mode==weather_ipc::Mode::nativeText) value.mode=weather_ipc::Mode::normal;
-        const bool shown=screen.draw(region,host,value,dt);
-        status=screen.status();
+        screens.resize(plan.local.size());
+        bool shown=false;
+        status=L"waiting for drawable intervals";
+        for (size_t i=0;i<screens.size();++i) {
+            auto& screen=screens[i];
+            const auto& slice=plan.local[i];
+            auto area=slice.area;
+            watcher::Region region{canvas,area.box(),area.scale,true,true,up};
+            region.epoch=epoch;
+            region.offset=slice.offset;
+            region.total=plan.length;
+            if (value.mode==weather_ipc::Mode::mosaic) {
+                const unsigned count=area.columns();
+                if (!count) {screen.remove();continue;}
+                region.offset=slice.column*mosaic::pitch/area.scale;
+                region.total=mosaic::extent(plan.columns)/area.scale;
+                region.dotRows=plan.rows;
+                area.length=mosaic::extent(count)/area.scale;
+                region.area=area.box();
+            }
+            const bool ready=screen.draw(region,host,value,dt);
+            if (!shown || ready) status=screen.status();
+            shown|=ready;
+        }
         if (canvas.Opacity()!=(shown?1:0)) canvas.Opacity(shown?1:0);
         return shown;
     }

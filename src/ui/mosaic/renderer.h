@@ -61,7 +61,7 @@ public:
             box=layout::flow(band.area,up);
         }
         const auto pixels=std::floor(box.height*scale+1e-6);
-        const unsigned lines=gridRows(pixels);
+        const unsigned lines=region.dotRows?region.dotRows:gridRows(pixels);
         if (!lines || box.width*scale<dot) return false;
         const double thickness=extent(lines)/scale;
         const double cross=box.y+std::floor((pixels-extent(lines))/2)/scale;

@@ -16,10 +16,10 @@ class Screen {
     std::optional<weather_ipc::Display> content;
     std::chrono::steady_clock::time_point styleAt{};
     bool vertical=false;
-    bool ensure(Panel const& host,Grid const& weather,weather_ipc::Mode next) {
+    bool ensure(Panel const& host,Grid const& weather,weather_ipc::Mode next,bool privateLayer) {
         if (mode==next && peers.intact(host)) return true;
         remove();
-        if (!peers.begin(host,weather)) return false;
+        if (!peers.begin(host,weather,privateLayer)) return false;
         if (next==weather_ipc::Mode::normal) normalView=std::make_unique<normal::Renderer>(peers);
         else mosaicView=std::make_unique<mosaic::Renderer>(peers);
         mode=next;
@@ -47,7 +47,7 @@ public:
             (region.sharedOverlay && (!region.host.try_as<Canvas>() || region.host.IsHitTestVisible()))) {
             reason=L"weather is not a sibling"; hide(); return false;
         }
-        if (!ensure(region.host,weather,value.mode)) { reason=L"foreign display marker"; return false; }
+        if (!ensure(region.host,weather,value.mode,region.taskbarHost)) { reason=L"foreign display marker"; return false; }
         const bool changed=!content || *content!=value || vertical!=region.vertical;
         vertical=region.vertical;
         bool shown=false;

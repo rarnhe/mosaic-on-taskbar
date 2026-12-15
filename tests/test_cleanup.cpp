@@ -96,6 +96,9 @@ int testText() {
         if (sendDisplay(pid,blank)!=SendResult::accepted || !runtime->display().empty()) return 25;
     }
     if (sendDisplay(pid,upper)!=SendResult::accepted || runtime->display()!=upper) return 26;
+    const auto snapshot=runtime->frame();
+    if (snapshot.content!=upper || snapshot.epoch==std::chrono::steady_clock::time_point{} ||
+        sendDisplay(pid,upper)!=SendResult::accepted || runtime->frame().epoch!=snapshot.epoch) return 56;
     wchar_t obsolete[]={2,2,L'x',0,0};
     COPYDATASTRUCT scoped{0x57535433,sizeof(obsolete),obsolete};
     if (sendPayload(pid,scoped)!=SendResult::rejected || runtime->display()!=upper) return 55;

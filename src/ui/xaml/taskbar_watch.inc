@@ -86,7 +86,7 @@ private:
         const bool primary=view.primary();
         const bool activeStart=taskbar::session.observe(this,primary,
             view.native.complete && view.native.start,now);
-        auto value=owner->display();
+        auto frame=owner->frame();
         const double dt=lastFrame==Clock::time_point{}?0:(std::min)(0.25,std::chrono::duration<double>(now-lastFrame).count());
         lastFrame=now;
         const bool located=primary || view.map.has_value();
@@ -94,7 +94,7 @@ private:
             state.clear();
             state.status=activeStart?L"waiting for desktop position":L"waiting for primary StartButton";
         }
-        const bool shown=activeStart && located && state.render(host,view,std::move(value),dt);
+        const bool shown=activeStart && located && state.render(host,view,std::move(frame.content),dt,frame.epoch);
         std::wostringstream line;
         line<<L"Taskbar "<<(primary?L"primary":view.map?L"secondary":L"local")
             <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height

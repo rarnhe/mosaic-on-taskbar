@@ -3,6 +3,7 @@
 #include <string>
 #include <string_view>
 #include <mutex>
+#include <chrono>
 #include <cstddef>
 #include <cstring>
 #include <utility>
@@ -41,10 +42,19 @@ inline bool validDisplay(Display const& d) {
     return (d.mode==Mode::normal || d.mode==Mode::mosaic) &&
         valid(d.title) && valid(d.message) && (d.mode!=Mode::mosaic || d.message.empty());
 }
+struct Frame {
+    Display content;
+    std::chrono::steady_clock::time_point epoch{};
+};
 class TextState {
     mutable std::mutex mutex;
     Display value;
+    std::chrono::steady_clock::time_point epoch{};
 public:
+    Frame frame() const {
+        std::lock_guard lock(mutex);
+        return {value,epoch};
+    }
     std::wstring snapshot() const {
         std::lock_guard lock(mutex);
         return value.title;
@@ -74,6 +84,7 @@ public:
             if (!validDisplay(decoded)) return false;
         } else return false;
         std::lock_guard lock(mutex);
+        if (value!=decoded) epoch=std::chrono::steady_clock::now();
         value=std::move(decoded);
         return true;
     }

@@ -32,6 +32,7 @@ public:
     }
     bool stopping() const { return closing.load(); }
     std::wstring displayText() const { return text.snapshot(); }
+    weather_ipc::Frame frame() const { return text.frame(); }
     weather_ipc::Display display() const { return text.display(); }
     bool trackUi(uintptr_t dispatcher, std::weak_ptr<void> owner, Action clear) {
         std::lock_guard lock(mutex);

@@ -19,10 +19,13 @@ class Strip {
     Loop current{};
     double elapsed=0;
 
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point epoch{};
+    double age() const {return std::chrono::duration<double>(Clock::now()-epoch).count();}
     bool vertical=false;
-    void start(Loop loop,bool up) {
+    void start(Loop loop,bool up,Clock::time_point origin) {
         stop();
-        current=loop; vertical=up;
+        current=loop; vertical=up;epoch=origin;
         try {
             Preview::SetIsTranslationEnabled(track,true);
             auto target=Preview::GetElementVisual(track);
@@ -41,8 +44,18 @@ class Strip {
             animation.IterationBehavior(comp::AnimationIterationBehavior::Forever);
             target.StartAnimation(L"Translation",animation);
             visual=target;
+            if (epoch!=Clock::time_point{}) {
+                // Seek newly mounted islands to the common content epoch.
+                auto controller=target.TryGetAnimationController(L"Translation");
+                if (!controller) throw winrt::hresult_error(E_NOINTERFACE);
+                controller.Progress(static_cast<float>(loop.progress(age())));
+            }
         } catch (winrt::hresult_error const&) {
-            // Unsupported host: use the existing UI tick, without retrying every frame.
+            // Fall back to the same epoch on hosts without seekable animation.
+            if (visual) {
+                stop();
+                current=loop;vertical=up;epoch=origin;
+            }
         }
     }
 public:
@@ -65,7 +78,7 @@ public:
             visual=nullptr;
         }
         if (elapsed) {fallback.X(0);fallback.Y(0);}
-        current={}; elapsed=0;
+        current={}; elapsed=0;epoch={};
     }
     void hide() { stop(); native_peer::hide(viewport); }
     bool animated() const { return visual!=nullptr; }
@@ -75,7 +88,11 @@ public:
         const double width=up?thickness:length,height=up?length:thickness;
         if (viewport.Width()!=width) viewport.Width(width);
         if (viewport.Height()!=height) viewport.Height(height);
-        const bool moving=contentLength>length;
+        const bool moving=contentLength>(region.total>0?region.total:length);
+        // Only the inner track is offset. Each viewport clips its own slice.
+        const double x=up?0:-region.offset,y=up?-region.offset:0;
+        if (Canvas::GetLeft(track)!=x) Canvas::SetLeft(track,x);
+        if (Canvas::GetTop(track)!=y) Canvas::SetTop(track,y);
         auto copy=track.Children().GetAt(1);
         if (copy.Opacity()!=(moving?1:0)) copy.Opacity(moving?1:0);
         const double left=up?0:loop.distance,top=up?loop.distance:0;
@@ -89,9 +106,9 @@ public:
             stop(); return false;
         }
         if (!moving) { stop(); return true; }
-        if (current!=loop || vertical!=up) start(loop,up);
+        if (current!=loop || vertical!=up || epoch!=region.epoch) start(loop,up,region.epoch);
         if (!visual) {
-            elapsed+=(std::max)(0.0,dt);
+            elapsed=epoch!=Clock::time_point{}?age():elapsed+(std::max)(0.0,dt);
             if (up) fallback.Y(-loop.offset(elapsed)); else fallback.X(-loop.offset(elapsed));
         }
         return true;

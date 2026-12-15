@@ -102,6 +102,8 @@ int main(int argc, char** argv) {
     }
     if (scenario=="marquee") {
         auto loop=motion::Loop::text(100);
+        if (std::abs(loop.progress(loop.seconds*3.25)-0.25)>1e-8 ||
+            std::abs(loop.offset(loop.seconds*3.25)-29)>1e-8) return 99;
         if (loop.distance!=116 || loop.steps || std::abs(loop.offset(0.5)-12)>0.001) return 23;
         if (std::abs(loop.offset(5.5)-16)>0.001 || loop.offset(-1)!=0) return 24;
         return 0;

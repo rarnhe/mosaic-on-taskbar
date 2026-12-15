@@ -212,6 +212,10 @@ struct Region {
     bool taskbarHost=false;
     bool sharedOverlay=false;
     bool vertical=false;
+    // Slice position and full track capacity in this host's DIPs.
+    double offset=0,total=0;
+    unsigned dotRows=0;
+    std::chrono::steady_clock::time_point epoch{};
 };
 inline std::optional<Region> finishRegion(Panel const& host,std::optional<layout::Box> region) {
     for (DependencyObject n=host;n && region;n=parent(n)) {

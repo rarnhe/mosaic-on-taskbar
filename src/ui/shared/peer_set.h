@@ -11,15 +11,19 @@ inline void hide(FrameworkElement const& e) {
 class PeerSet {
     winrt::weak_ref<Panel> parent;
     std::vector<FrameworkElement> owned;
+    bool markFirst=true;
 public:
-    bool begin(Panel const& host,Grid const& weather) {
-        if (hasMarker(host) || hasMarker(weather)) return false;
+    bool begin(Panel const& host,Grid const& weather,bool privateLayer=false) {
+        // Sibling slices share the single owned taskbar layer. Other hosts
+        // still reject a marker left by a different session.
+        if (!privateLayer && (hasMarker(host) || hasMarker(weather))) return false;
+        markFirst=!privateLayer;
         parent=winrt::make_weak(host); return true;
     }
     void append(FrameworkElement const& e) {
         auto host=parent.get();
         if (!host) throw winrt::hresult_error(E_UNEXPECTED);
-        if (owned.empty()) e.Name(Marker);
+        if (markFirst && owned.empty()) e.Name(Marker);
         e.HorizontalAlignment(HorizontalAlignment::Left);
         e.VerticalAlignment(VerticalAlignment::Center);
         e.IsHitTestVisible(false);

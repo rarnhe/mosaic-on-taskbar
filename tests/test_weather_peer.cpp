@@ -100,6 +100,8 @@ int testTaskbar() {
     };
     if (!settle() || state.space.available!=std::vector<taskbar::Interval>{{0,100},{200,280}}) return 172;
     if (state.plan.local.size()!=2 || state.plan.length!=180 || state.plan.local[1].offset!=100) return 200;
+    if (state.screens.size()!=2 || state.screens[0].animated() || state.screens[1].animated() ||
+        Canvas::GetLeft(trackOf(state.screens[1].element()))!=-100) return 201;
     auto layer=state.layer.element();
     if (!layer || layer.IsHitTestVisible() || f.root.Children().Size()!=6) return 173;
     Grid widgets;widgets.Name(L"WidgetsButton");place(widgets,0,64);f.layoutAt(320);
@@ -121,14 +123,15 @@ int testTaskbar() {
         f.root.Measure({48,320});f.root.Arrange({0,0,48,320});f.root.UpdateLayout();
         shown=state.render(scan.host,taskbar::measure(scan.host),value,0.1);
     }
-    if (!shown || !state.vertical || !state.screen.animated() ||
+    if (!shown || !state.vertical || !state.screens.front().animated() ||
         state.space.available!=std::vector<taskbar::Interval>{{0,100},{180,280}}) return 180;
-    value={weather_ipc::Mode::normal,L"竖向任务栏文字滚动测试",L"状态"};
+    value={weather_ipc::Mode::normal,L"竖向任务栏文字滚动测试跨越两段空闲区域",L"状态"};
     for (int i=0;i<7;++i) {
         f.root.Measure({48,320});f.root.Arrange({0,0,48,320});f.root.UpdateLayout();
         shown=state.render(scan.host,taskbar::measure(scan.host),value,0.1);
     }
-    if (!shown || !state.vertical || !state.screen.animated() || state.screen.elements().size()!=2) return 181;
+    if (!shown || !state.vertical || !state.screens.front().animated() || state.screens.front().elements().size()!=2) return 181;
+    if (state.screens.size()!=2 || Canvas::GetTop(trackOf(state.screens[1].element()))!=-100) return 203;
     state.clear();
     taskbar::TrayRegistry registry;
     taskbar::Mapping second{nullptr,{-1600,900,1600,60},-1600,900,1.25,false};
@@ -185,7 +188,7 @@ int testTaskbarLocal(bool dots) {
     if (initial.map || initial.native.start!=f.start || initial.native.task!=app) return 185;
     taskbar::TaskbarState state;
     const auto value=dots?weather_ipc::Display{weather_ipc::Mode::mosaic,L"任务栏独立点阵滚动",L""}:
-                          weather_ipc::Display{weather_ipc::Mode::normal,L"Normal scrolling without widgets",L"OK"};
+                          weather_ipc::Display{weather_ipc::Mode::normal,L"Normal scrolling without widgets across the entire desktop band",L"OK"};
     auto step=[&] {
         f.layoutAt(320);
         auto view=taskbar::measure(host);
@@ -194,7 +197,7 @@ int testTaskbarLocal(bool dots) {
         for (auto gap:state.space.available) std::wcerr<<L" "<<gap.first<<L"-"<<gap.last;
         std::wcerr<<L"\n";
         if (!state.pending.empty() && state.samples==4 && !shown)
-            dumpScreen(state.screen,{state.layer.element(),state.pending.front().box()});
+            dumpScreen(state.screens.front(),{state.layer.element(),state.pending.front().box()});
         return shown;
     };
     auto settle=[&] {
@@ -202,29 +205,32 @@ int testTaskbarLocal(bool dots) {
         return step();
     };
     if (!settle() || state.space.available!=std::vector<taskbar::Interval>{{0,120},{200,280}} ||
-        !state.screen.animated() || state.screen.element().Opacity()!=1) {
+        !state.screens.front().animated() || state.screens.front().element().Opacity()!=1) {
         std::wcerr<<L"Local taskbar display: "<<state.status<<L" samples="<<state.samples<<L"\n";
         return 186;
     }
+    if (state.screens.size()!=2 || !state.screens[1].animated() ||
+        Canvas::GetLeft(trackOf(state.screens[1].element()))!=-120 ||
+        state.screens[1].element().Opacity()!=1) return 202;
     auto canvas=state.layer.element();
-    if (canvas.Opacity()!=1 || canvas.IsHitTestVisible() || state.screen.elements().size()!=(dots?1u:2u)) return 187;
+    if (canvas.Opacity()!=1 || canvas.IsHitTestVisible() || state.screens.front().elements().size()!=(dots?1u:2u)) return 187;
     if (dots) {
-        auto path=trackOf(state.screen.element()).Children().GetAt(0).as<Shapes::Path>();
+        auto path=trackOf(state.screens.front().element()).Children().GetAt(0).as<Shapes::Path>();
         if (!path.Data().as<Media::GeometryGroup>().Children().Size()) return 188;
-    } else if (std::wstring_view(rowText(state.screen,0).Text())!=value.title ||
-               rowText(state.screen,1).Text()!=L"OK") return 189;
+    } else if (std::wstring_view(rowText(state.screens.front(),0).Text())!=value.title ||
+               rowText(state.screens.front(),1).Text()!=L"OK") return 189;
     // Left alignment, then Start temporarily disappears during a template rebuild.
     f.start.Margin({0,0,0,0});app.Margin({40,0,0,0});
     if (step() || canvas.Opacity()!=0) return 190;
-    if (!settle()) return 196;
+    if (!settle() || state.screens.size()!=1) return 196;
     if (state.space.available!=std::vector<taskbar::Interval>{{80,280}}) return 197;
-    for (auto const& peer:state.screen.elements()) {
+    for (auto const& peer:state.screens.front().elements()) {
         const auto b=watcher::bounds(peer,canvas);
         if (peer.Opacity()!=1 || std::abs(b.x-80)>0.5 || std::abs(b.width-200)>0.5) return 198;
     }
     // Repeat the alignment change in reverse without re-sending text.
     f.start.Margin({120,0,0,0});app.Margin({160,0,0,0});
-    if (step() || canvas.Opacity()!=0 || !settle() || !state.screen.animated() ||
+    if (step() || canvas.Opacity()!=0 || !settle() || !state.screens.front().animated() ||
         state.space.available!=std::vector<taskbar::Interval>{{0,120},{200,280}}) return 199;
     toggle.Visibility(Visibility::Collapsed);
     if (!settle() || taskbar::measure(host).native.start || state.layer.element()!=canvas) return 191;
@@ -234,6 +240,55 @@ int testTaskbarLocal(bool dots) {
     if (!settle() || state.layer.element()!=canvas || host.Children().Size()!=3) return 193;
     state.clear();
     return host.Children().Size()==2 && repeater.Children().Size()==2?0:194;
+}
+// Two XAML Islands on one test dispatcher. Supply only the synthetic desktop
+// origins; all local bounds, clipping, glyphs and animation are real XAML.
+int testDesktopTrack() {
+    using namespace taskbar;
+    Fixture left(false),primary(false);
+    TaskbarState a,b;
+    for (Fixture* f:{&left,&primary}) {
+        f->start.Width(200);
+        f->root.Children().Append(f->start);
+        f->layoutAt(320);
+    }
+    auto epoch=Band::Clock::now()-std::chrono::seconds(1);
+    weather_ipc::Display value{weather_ipc::Mode::normal,std::wstring(15,L'W'),L"Info"};
+    auto paint=[&](Fixture& f,TaskbarState& state,double x) {
+        f.layoutAt(320);
+        auto view=measure(f.root);
+        view.map=Mapping{nullptr,{x,0,320,48},x,0,1,x==0};
+        return state.render(f.root,view,value,0.1,epoch);
+    };
+    auto settle=[&] {
+        // Primary arrives first, then an island physically to its left.
+        for (int i=0;i<9;++i) {paint(primary,b,0);paint(left,a,-320);}
+        return paint(primary,b,0) && paint(left,a,-320);
+    };
+    auto aligned=[&] {
+        if (a.plan.length!=240 || b.plan.length!=240 || a.screens.size()!=1 || b.screens.size()!=1)
+            return false;
+        auto first=trackOf(a.screens.front().element()),next=trackOf(b.screens.front().element());
+        return Canvas::GetLeft(first)==0 && Canvas::GetLeft(next)==-120 &&
+            first.Children().GetAt(1).Opacity()==0 && next.Children().GetAt(1).Opacity()==0 &&
+            first.ActualWidth()>120 && first.ActualWidth()<=240;
+    };
+    if (!settle() || !aligned()) return 204;
+    value={weather_ipc::Mode::mosaic,L"跨屏点阵",L""};
+    if (!settle() || !aligned() || b.plan.local[0].column!=40) return 205;
+    value.title=L"跨屏点阵全局滚动动画";
+    if (!settle()) return 206;
+    for (auto* state:{&a,&b}) {
+        auto track=trackOf(state->screens.front().element());
+        if (track.Children().GetAt(1).Opacity()!=1) return 207;
+    }
+    a.clear();
+    if (!paint(primary,b,0) || b.plan.length!=120 ||
+        Canvas::GetLeft(trackOf(b.screens.front().element()))!=0) return 208;
+    if (!settle() || b.plan.length!=240 || Canvas::GetLeft(trackOf(b.screens.front().element()))!=-120)
+        return 209;
+    a.clear();b.clear();
+    return left.root.Children().Size()==1 && primary.root.Children().Size()==1?0:210;
 }
 int testDiscovery() {
     Fixture f;
@@ -806,7 +861,8 @@ int main(int argc,char** argv) {
     try {
         auto manager=Hosting::WindowsXamlManager::InitializeForCurrentThread();
         const std::string_view scenario=argc==2?argv[1]:"collection";
-        const int result=scenario=="taskbar-local-normal"?testTaskbarLocal(false):
+        const int result=scenario=="desktop-track"?testDesktopTrack():
+                         scenario=="taskbar-local-normal"?testTaskbarLocal(false):
                          scenario=="taskbar-local-mosaic"?testTaskbarLocal(true):
                          scenario=="taskbar"?testTaskbar():scenario=="vertical"?testVertical():scenario=="left-task-gap"?testLeftTaskGap():scenario=="gap-overlay"?testGapOverlay():scenario=="native-rich"?testNativeRich():scenario=="discovery"?testDiscovery():scenario=="raster"?testRaster():scenario=="peer-fallback"?testPeerFallback():scenario=="read-only"?testReadOnlyWatcher():scenario=="native-baseline"?testNativeBaseline():exercise(scenario);
         if (result) std::cerr<<"Weather display assertion "<<result<<" failed\n";
