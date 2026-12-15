@@ -103,7 +103,8 @@ inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out
 
     const auto id=Automation::AutomationProperties::GetAutomationId(e);
     const bool start=startButton(name,type,id);
-    const bool tray=trayFrame(type,name) ||
+    const bool tray=trayFrame(type,name) || name==L"DateTimeIcon" || name==L"ClockButton" ||
+        name==L"DateTimeButton" || name==L"NotificationCenterButton" ||
         (std::wstring_view(type).starts_with(L"SystemTray.") && !e.try_as<Panel>());
     const bool widget=WeatherButton(type) || name==L"AugmentedEntryPointButton" || name==L"WidgetsButton";
     const bool button=e.IsHitTestVisible() && e.try_as<Primitives::ButtonBase>();

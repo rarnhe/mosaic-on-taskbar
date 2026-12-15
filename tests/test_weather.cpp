@@ -12,6 +12,22 @@
 int main(int argc, char** argv) {
     using namespace layout;
     const std::string_view scenario=argc==2?argv[1]:"";
+    if (scenario=="mixed") {
+        using namespace taskbar;
+        Band desktop;
+        int a=0,b=0;
+        const Section low{0,0,84,48,1,false},high{0,0,88,48,1.5,true};
+        if (low.rows()!=13 || high.rows()!=21 || low.columns()!=28 || high.columns()!=44) return 100;
+        desktop.publish(&a,{-1920,0},{low});
+        auto right=desktop.publish(&b,{0,0},{high});
+        if (!right.mixedAxes || !right.mixedRows || right.cells!=4 ||
+            right.dotOffset(right.local.at(0))!=44 || right.local[0].offset!=84) return 101;
+        auto narrow=low;narrow.length=1;
+        if (narrow.columns()!=0) return 102;
+        auto same=desktop.publish(&b,{0,0},{narrow,low});
+        if (same.squareDots() || same.columns!=56 || same.dotOffset(same.local.at(1))!=28) return 103;
+        return 0;
+    }
     if (scenario=="band") {
         using namespace taskbar;
         Band group;

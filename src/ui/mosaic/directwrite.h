@@ -103,7 +103,7 @@ public:
         return sample(crop.data(),w,h,width,lines,chinese);
     }
 };
-inline Columns encodeAlpha(std::wstring_view text,unsigned lines,bool vertical=false) {
+inline Columns encodeAlpha(std::wstring_view text,unsigned lines,bool vertical=false,bool square=false) {
     if (text.empty() || !lines || lines>32) return {};
     winrt::com_ptr<AlphaRaster> raster;
     raster.attach(new AlphaRaster);
@@ -115,7 +115,20 @@ inline Columns encodeAlpha(std::wstring_view text,unsigned lines,bool vertical=f
         if (c>=0xd800 && c<=0xdbff && i<text.size() && text[i]>=0xdc00 && text[i]<=0xdfff)
             c=0x10000+((c-0xd800)<<10)+(text[i++]-0xdc00);
         auto [it,added]=glyphs.try_emplace(c);
-        if (added) it->second=raster->glyph(text.substr(start,i-start),lines,han(c));
+        if (added) {
+            auto glyph=raster->glyph(text.substr(start,i-start),lines,han(c));
+            if (square && !vertical && glyph.size()!=lines) {
+                // Match the vertical glyph advance. Pad narrow letters;
+                // downsample only those wider than the square cell.
+                Columns cell(lines);
+                const size_t n=(std::min)(glyph.size(),size_t(lines));
+                for (size_t x=0;x<n;++x)
+                    for (size_t i=x*glyph.size()/n;i<(x+1)*glyph.size()/n;++i)
+                        cell[x+(lines-n)/2]|=glyph[i];
+                glyph=std::move(cell);
+            }
+            it->second=std::move(glyph);
+        }
         append(result,it->second,lines,vertical);
     }
     if (!result.empty()) result.push_back(0);

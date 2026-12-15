@@ -78,7 +78,7 @@ private:
         struct Guard { bool& flag;~Guard(){flag=false;} } guard{changing};
         changing=true;
         if (taskbar::trayFrame(get_class_name(element),element.Name())) {
-            taskbar::trays.update(this,watcher::visible(element)?taskbar::trayRect(element):std::nullopt);
+            taskbar::trays.update(this,watcher::visible(element)?taskbar::projectedRect(element):std::nullopt);
             return;
         }
         auto host=element.try_as<Grid>();
@@ -101,9 +101,11 @@ private:
             <<L" start="<<bool(view.native.start)<<L" task="<<bool(view.native.task)
             <<L" occupied="<<state.space.occupied.size()<<L" gaps="<<state.space.available.size()
             <<L" visible="<<shown<<L" status="<<state.status;
-        line<<L" totalDip="<<state.plan.length<<L" columns="<<state.plan.columns;
+        const auto origin=view.origin();
+        line<<L" origin=("<<origin.first<<L","<<origin.second<<L")"
+            <<L" totalDip="<<state.plan.length<<L" columns="<<state.plan.columns;
         for (auto const& slice:state.plan.local)
-            line<<L" range="<<slice.area.along<<L"+"<<slice.area.length<<L" offset="<<slice.offset;
+            line<<L" range="<<slice.area.along<<L"+"<<slice.area.length<<L" offset="<<slice.offset<<L" dotOffset="<<state.plan.dotOffset(slice);
         auto status=line.str();
         if (status!=lastStatus) {lastStatus=status;Log(status);}
     }

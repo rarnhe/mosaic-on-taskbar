@@ -121,15 +121,18 @@ struct TaskbarState {
             const auto& slice=plan.local[i];
             auto area=slice.area;
             watcher::Region region{canvas,area.box(),area.scale,true,true,up};
-            region.epoch=epoch;
+            region.epoch=epoch;region.mixedAxes=plan.mixedAxes;
             region.offset=slice.offset;
             region.total=plan.length;
             if (value.mode==weather_ipc::Mode::mosaic) {
                 const unsigned count=area.columns();
                 if (!count) {screen.remove();continue;}
-                region.offset=slice.column*mosaic::pitch/area.scale;
-                region.total=mosaic::extent(plan.columns)/area.scale;
-                region.dotRows=plan.rows;
+                region.offset=plan.dotOffset(slice)*mosaic::pitch/area.scale;
+                region.dotRows=area.rows();
+                if (plan.squareDots()) {
+                    region.referenceRows=plan.rows;
+                    region.total=plan.cells*(area.rows()+1)*mosaic::pitch/area.scale;
+                } else region.total=mosaic::extent(plan.columns)/area.scale;
                 area.length=mosaic::extent(count)/area.scale;
                 region.area=area.box();
             }

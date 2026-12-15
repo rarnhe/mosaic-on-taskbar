@@ -19,12 +19,12 @@ inline std::optional<layout::Box> screenRect(FrameworkElement const& element) {
     } catch (winrt::hresult_error const&) {}
     return {};
 }
-// A tray Grid often has no automation peer. Use the first measurable
-// descendant as an anchor and project the whole tray through its XAML root.
-inline std::optional<layout::Box> trayRect(FrameworkElement const& tray) {
-    if (auto direct=screenRect(tray)) return direct;
-    auto xr=tray.XamlRoot();
-    if (!xr || !layout::validSize(tray.ActualWidth(),tray.ActualHeight())) return {};
+// A taskbar/tray Grid often has no automation peer. Use a measurable
+// native descendant as an anchor and project through its own XAML root.
+inline std::optional<layout::Box> projectedRect(FrameworkElement const& root) {
+    if (auto direct=screenRect(root)) return direct;
+    auto xr=root.XamlRoot();
+    if (!xr || !layout::validSize(root.ActualWidth(),root.ActualHeight())) return {};
     const auto scale=xr.RasterizationScale();
     std::optional<layout::Box> result;
     unsigned budget=256;
@@ -32,20 +32,20 @@ inline std::optional<layout::Box> trayRect(FrameworkElement const& tray) {
         if (result || depth>24 || !budget) return;
         --budget;
         if (auto e=node.try_as<FrameworkElement>()) {
-            if (e.Visibility()!=Visibility::Visible) return;
-            if (e!=tray) if (auto screen=screenRect(e)) {
-                auto local=watcher::bounds(e,tray);
+            if (e.Name()==layerName || e.Visibility()!=Visibility::Visible) return;
+            if (e!=root) if (auto screen=screenRect(e)) {
+                auto local=watcher::bounds(e,root);
                 if (std::abs(local.width*scale-screen->width)<=2 &&
                     std::abs(local.height*scale-screen->height)<=2) {
                     result=layout::Box{screen->x-scale*local.x,screen->y-scale*local.y,
-                        scale*tray.ActualWidth(),scale*tray.ActualHeight()};
+                        scale*root.ActualWidth(),scale*root.ActualHeight()};
                     return;
                 }
             }
         }
         watcher::children(node,[&](auto const& child){self(self,child,depth+1);});
     };
-    visit(visit,tray,0);
+    visit(visit,root,0);
     return result;
 }
 inline layout::Box pixels(RECT r) {
@@ -62,7 +62,7 @@ struct Mapping {
 inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& item,double scale,
                                      std::vector<Mapping>& compatible) {
     compatible.clear();
-    auto anchor=screenRect(item);
+    auto anchor=item==host?projectedRect(host):screenRect(item);
     auto local=watcher::bounds(item,host);
     if (anchor && (std::abs(anchor->width-local.width*scale)>2 ||
                    std::abs(anchor->height-local.height*scale)>2)) anchor.reset();
@@ -125,7 +125,7 @@ inline void addTray(Mapping const& m,std::vector<layout::Box>& boxes) {
     trays.project(m,boxes);
     if (!m.hwnd) return;
     // The native tray window also covers islands without an automation peer.
-    for (auto cls:{L"TrayNotifyWnd",L"ClockButton",L"TrayShowDesktopButtonWClass"}) {
+    for (auto cls:{L"TrayNotifyWnd",L"ClockButton",L"TrayClockWClass",L"TrayShowDesktopButtonWClass"}) {
         HWND child=nullptr;
         while ((child=FindWindowExW(m.hwnd,child,cls,nullptr))) {
             RECT r{};
@@ -162,7 +162,7 @@ inline void constrain(Surface& view,std::vector<Mapping> const& compatible) {
         }
         view.map.reset();
     }
-    // Reserve the union of their measured tray intervals for broadcast text.
+    // Reserve all known tray areas while the local host awaits a screen anchor.
     for (auto const& m:compatible) addTray(m,view.native.boxes);
 }
 inline Surface measure(Grid const& host) {
@@ -179,6 +179,11 @@ inline Surface measure(Grid const& host) {
     view.map=locate(host,view.native.start?view.native.start:view.native.task,scale,compatible);
     if (!view.map && view.native.start && view.native.task && view.native.task!=view.native.start)
         view.map=locate(host,view.native.task,scale,compatible);
+    if (!view.map && FindWindowW(L"Shell_SecondaryTrayWnd",nullptr)) {
+        // Identical-sized displays can share a dispatcher. Don't guess from
+        // enumeration order. Project a measured descendant of this root.
+        view.map=locate(host,host,scale,compatible);
+    }
     constrain(view,compatible);
     return view;
 }

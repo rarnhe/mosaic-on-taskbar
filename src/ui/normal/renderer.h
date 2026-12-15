@@ -1,5 +1,6 @@
 #pragma once
 #include "../shared/strip.h"
+#include "cells.h"
 #include <winrt/Windows.UI.Xaml.Media.h>
 #include <limits>
 #include <vector>
@@ -19,10 +20,12 @@ inline void collect(DependencyObject const& n,Grid const& weather,std::vector<Sa
 class Row {
     TextBlock first, second;
     motion::Strip strip;
+    Cells cells;
     double width=0,height=0;
     bool configured=false,empty=true,vertical=false;
 public:
-    void attach(native_peer::PeerSet& peers) {
+    void attach(native_peer::PeerSet& peers,bool mixed) {
+        if (mixed) {cells.attach(strip,peers);return;}
         first.TextWrapping(TextWrapping::NoWrap);
         second.TextWrapping(TextWrapping::NoWrap);
         strip.attach(peers,first,second);
@@ -30,6 +33,11 @@ public:
     void hide() { strip.hide(); }
     bool animated() const { return strip.animated(); }
     void configure(std::wstring_view value,TextBlock const& sample,bool title,bool light,bool up) {
+        if (cells.first) {
+            empty=value.empty();vertical=up;
+            if (!empty) cells.configure(value,title,light,up,width,height);
+            return;
+        }
         std::wstring stacked;
         if (up) {
             for (auto c:value) {
@@ -87,7 +95,7 @@ public:
 class Renderer {
     Row title,message;
 public:
-    explicit Renderer(native_peer::PeerSet& peers) { title.attach(peers); message.attach(peers); }
+    explicit Renderer(native_peer::PeerSet& peers,bool mixed) { title.attach(peers,mixed); message.attach(peers,mixed); }
     void hide() { title.hide(); message.hide(); }
     bool animated() const { return title.animated() || message.animated(); }
     void configure(Grid const& weather,std::wstring_view t,std::wstring_view m,bool up,bool systemStyle=false) {

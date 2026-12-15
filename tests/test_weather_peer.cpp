@@ -290,6 +290,45 @@ int testDesktopTrack() {
     a.clear();b.clear();
     return left.root.Children().Size()==1 && primary.root.Children().Size()==1?0:210;
 }
+int testMixedTrack() {
+    using namespace taskbar;
+    Fixture f(false);
+    f.start.Width(160);f.root.Children().Append(f.start);
+    TaskbarState state;
+    int other=0;
+    band.publish(&other,{-1280,0},{{0,0,88,48,1.5,true}});
+    auto epoch=Band::Clock::now();
+    auto settle=[&](weather_ipc::Display value) {
+        bool ready=false;
+        for (int i=0;i<10;++i) {
+            f.layoutAt(320);
+            ready=state.render(f.root,measure(f.root),value,0.1,epoch);
+        }
+        return ready;
+    };
+    weather_ipc::Display normalText{weather_ipc::Mode::normal,L"A中🌈",L"内容"};
+    if (!settle(normalText) || !state.plan.mixedAxes) return 211;
+    auto track=trackOf(state.screens.front().element());
+    auto cells=track.Children().GetAt(0).as<StackPanel>();
+    if (Canvas::GetLeft(track)!=-88 || cells.Children().Size()!=3 ||
+        cells.Children().GetAt(2).as<TextBlock>().Text()!=L"🌈") return 212;
+    auto text=L"A中9";
+    if (mosaic::encodeAlpha(text,13,false,true).size()!=42 ||
+        mosaic::encodeAlpha(text,21,true,true).size()!=66) return 213;
+    if (!settle({weather_ipc::Mode::mosaic,text,L""})) return 214;
+    track=trackOf(state.screens.front().element());
+    if (Canvas::GetLeft(track)!=-84 || track.Children().GetAt(1).Opacity()!=0) return 215;
+    auto raster=mosaic::rasterFor(text,13,false,true);
+    if (raster!=mosaic::rasterFor(text,13,false,true) || raster==mosaic::rasterFor(text,21,true,true)) return 217;
+    band.remove(&other);
+    if (!settle(normalText) || state.plan.mixedAxes || rowText(state.screens.front(),0).Text()!=L"A中🌈") return 216;
+    Grid clock;
+    clock.Name(L"DateTimeIcon");clock.Width(40);clock.HorizontalAlignment(HorizontalAlignment::Left);
+    f.root.Children().Append(clock);
+    if (!settle(normalText) || state.plan.length!=120 || state.plan.local.front().area.along!=40) return 218;
+    state.clear();
+    return 0;
+}
 int testDiscovery() {
     Fixture f;
     // A root was observed before the weather template existed.
@@ -861,7 +900,8 @@ int main(int argc,char** argv) {
     try {
         auto manager=Hosting::WindowsXamlManager::InitializeForCurrentThread();
         const std::string_view scenario=argc==2?argv[1]:"collection";
-        const int result=scenario=="desktop-track"?testDesktopTrack():
+        const int result=scenario=="mixed-track"?testMixedTrack():
+                         scenario=="desktop-track"?testDesktopTrack():
                          scenario=="taskbar-local-normal"?testTaskbarLocal(false):
                          scenario=="taskbar-local-mosaic"?testTaskbarLocal(true):
                          scenario=="taskbar"?testTaskbar():scenario=="vertical"?testVertical():scenario=="left-task-gap"?testLeftTaskGap():scenario=="gap-overlay"?testGapOverlay():scenario=="native-rich"?testNativeRich():scenario=="discovery"?testDiscovery():scenario=="raster"?testRaster():scenario=="peer-fallback"?testPeerFallback():scenario=="read-only"?testReadOnlyWatcher():scenario=="native-baseline"?testNativeBaseline():exercise(scenario);

@@ -1,5 +1,6 @@
 #pragma once
 #include "directwrite.h"
+#include <memory>
 #include "../shared/strip.h"
 #include <winrt/Windows.UI.Xaml.Shapes.h>
 
@@ -23,14 +24,32 @@ inline Media::GeometryGroup geometry(Columns const& data,unsigned lines,double s
     return group;
 }
 
+// Reuse DirectWrite sampling across the slices on a dispatcher. Keep no
+// strong reference after the last renderer using this text has gone away.
+struct Raster {
+    std::wstring text;
+    unsigned rows;
+    bool vertical,square;
+    Columns data;
+};
+inline std::shared_ptr<const Raster> rasterFor(std::wstring const& text,unsigned rows,bool up,bool square) {
+    static thread_local std::weak_ptr<const Raster> last;
+    auto r=last.lock();
+    if (!r || r->text!=text || r->rows!=rows || r->vertical!=up || r->square!=square) {
+        r=std::make_shared<Raster>(Raster{text,rows,up,square,encodeAlpha(text,rows,up,square)});
+        last=r;
+    }
+    return r;
+}
+
 class Renderer {
     motion::Strip strip;
     Shapes::Path first,second;
-    Columns data;
+    std::shared_ptr<const Raster> raster;
     double cachedScale=0;
     std::wstring value;
     unsigned cachedRows=0;
-    bool cachedVertical=false;
+    bool cachedVertical=false,cachedSquare=false;
 public:
     explicit Renderer(native_peer::PeerSet& peers) {
         strip.attach(peers,first,second);
@@ -65,8 +84,10 @@ public:
         if (!lines || box.width*scale<dot) return false;
         const double thickness=extent(lines)/scale;
         const double cross=box.y+std::floor((pixels-extent(lines))/2)/scale;
-        const bool rebuild=cachedRows!=lines || cachedScale!=scale || cachedVertical!=up;
-        if (rebuild) data=encodeAlpha(value,lines,up);
+        const bool square=region.referenceRows!=0;
+        const bool rebuild=square!=cachedSquare || cachedRows!=lines || cachedScale!=scale || cachedVertical!=up;
+        if (rebuild) raster=rasterFor(value,lines,up,square);
+        auto const& data=raster->data;
         if (data.empty()) return false;
         const double period=data.size()*pitch/scale;
         if (rebuild) {
@@ -77,12 +98,13 @@ public:
             }
             cachedRows=lines;
             cachedScale=scale;
-            cachedVertical=up;
+            cachedVertical=up;cachedSquare=square;
         }
         // Exclude the trailing blank column when deciding whether the text fits.
         const double visibleLength=extent(static_cast<unsigned>(data.size()-1))/scale;
-        return strip.draw(band,cross,box.width,thickness,visibleLength,
-                          motion::Loop::dots(period,static_cast<int32_t>(data.size())),dt);
+        auto loop=motion::Loop::dots(period,static_cast<int32_t>(data.size()));
+        if (square) loop.seconds=double(data.size()/(lines+1))*(region.referenceRows+1)*0.1;
+        return strip.draw(band,cross,box.width,thickness,square?period:visibleLength,loop,dt);
     }
 };
 }
