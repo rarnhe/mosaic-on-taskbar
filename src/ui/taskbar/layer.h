@@ -49,13 +49,14 @@ struct TaskbarState {
     Layer layer;
     display::Screen screen;
     Space space;
-    std::optional<layout::Box> pending;
+    std::vector<Section> pending;
+    Plan plan;
     unsigned samples=0;
     bool vertical=false;
     const wchar_t* status=L"idle";
     void hide() {
         samples=0;
-        pending.reset();
+        pending.clear();band.remove(this);plan={};
         if (auto canvas=layer.element()) canvas.Opacity(0);
         screen.hide();
     }
@@ -86,28 +87,30 @@ struct TaskbarState {
         box.x+=mount.x;box.y+=mount.y;
         const bool up=client.height>client.width;
         space=subtract(box,native.boxes,up);
-        auto best=space.widest();
-        if (!best) return wait(L"no free interval");
-        auto selected=layout::flow(box,up);
-        selected.x=best->first;selected.width=best->length();
-        selected=layout::flow(selected,up);
-        selected.x-=mount.x;selected.y-=mount.y;
-        auto region=watcher::finishRegion(canvas,selected);
-        if (!region) return wait(L"interval clipped");
-        const auto b=region->area;
-        if (!pending || vertical!=up || pending->x!=b.x || pending->y!=b.y ||
-            pending->width!=b.width || pending->height!=b.height) {
-            // The old viewports carry clips, dimensions and animation state
-            // from the previous interval. Retain the overlay, then create new
-            // peers only once the new geometry has settled.
+        std::vector<Section> areas;
+        for (auto const& gap:space.available) {
+            auto selected=layout::flow(box,up);
+            selected.x=gap.first;selected.width=gap.length();
+            selected=layout::flow(selected,up);
+            selected.x-=mount.x;selected.y-=mount.y;
+            if (auto r=watcher::finishRegion(canvas,selected)) {
+                auto b=layout::flow(r->area,up);
+                areas.push_back({b.x,b.y,b.width,b.height,r->scale,up});
+            }
+        }
+        if (areas.empty()) return wait(L"no free interval");
+        if (pending!=areas) {
             hide();
             if (!screen.elements().empty()) screen.remove();
-            pending=b;vertical=up;
+            pending=std::move(areas);vertical=up;
         }
-        if (samples<4 && ++samples<4) {status=L"measuring stable interval";return false;}
-        region->sharedOverlay=true;region->taskbarHost=true;region->vertical=up;
+        if (samples<4 && ++samples<4) {status=L"measuring stable intervals";return false;}
+        plan=band.publish(this,view.origin(),pending);
+        if (plan.local.empty()) return wait(L"duplicate taskbar host");
+        const auto best=std::max_element(pending.begin(),pending.end(),[](auto a,auto b){return a.length<b.length;});
+        watcher::Region region{canvas,best->box(),best->scale,true,true,up};
         if (value.mode==weather_ipc::Mode::nativeText) value.mode=weather_ipc::Mode::normal;
-        const bool shown=screen.draw(*region,host,value,dt);
+        const bool shown=screen.draw(region,host,value,dt);
         status=screen.status();
         if (canvas.Opacity()!=(shown?1:0)) canvas.Opacity(shown?1:0);
         return shown;

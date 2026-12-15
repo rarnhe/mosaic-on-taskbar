@@ -89,15 +89,21 @@ private:
         auto value=owner->display();
         const double dt=lastFrame==Clock::time_point{}?0:(std::min)(0.25,std::chrono::duration<double>(now-lastFrame).count());
         lastFrame=now;
-        if (!activeStart) {state.clear();state.status=L"waiting for primary StartButton";}
-        const bool shown=activeStart && state.render(host,view,std::move(value),dt);
+        const bool located=primary || view.map.has_value();
+        if (!activeStart || !located) {
+            state.clear();
+            state.status=activeStart?L"waiting for desktop position":L"waiting for primary StartButton";
+        }
+        const bool shown=activeStart && located && state.render(host,view,std::move(value),dt);
         std::wostringstream line;
         line<<L"Taskbar "<<(primary?L"primary":view.map?L"secondary":L"local")
             <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
             <<L" start="<<bool(view.native.start)<<L" task="<<bool(view.native.task)
             <<L" occupied="<<state.space.occupied.size()<<L" gaps="<<state.space.available.size()
             <<L" visible="<<shown<<L" status="<<state.status;
-        if (auto best=state.space.widest()) line<<L" range="<<best->first<<L".."<<best->last;
+        line<<L" totalDip="<<state.plan.length<<L" columns="<<state.plan.columns;
+        for (auto const& slice:state.plan.local)
+            line<<L" range="<<slice.area.along<<L"+"<<slice.area.length<<L" offset="<<slice.offset;
         auto status=line.str();
         if (status!=lastStatus) {lastStatus=status;Log(status);}
     }

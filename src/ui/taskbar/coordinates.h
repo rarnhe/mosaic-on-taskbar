@@ -1,5 +1,6 @@
 #pragma once
 #include "tree.h"
+#include "band.h"
 #include "../../interface/text.h"
 #include <winrt/Windows.UI.Xaml.Automation.Peers.h>
 #include <mutex>
@@ -138,6 +139,13 @@ struct Surface {
     layout::Box client{};
     Occupancy native;
     std::optional<Mapping> map;
+    Origin origin() const {
+        if (!map) return {};
+        MONITORINFO info{};info.cbSize=sizeof(info);
+        if (map->hwnd && GetMonitorInfoW(MonitorFromWindow(map->hwnd,MONITOR_DEFAULTTONULL),&info))
+            return {info.rcMonitor.left,info.rcMonitor.top};
+        return {static_cast<long>(map->client.x),static_cast<long>(map->client.y)};
+    }
     bool primary() const {
         if (map) return map->primary;
         // A lone taskbar can render locally even without automation peers.

@@ -99,6 +99,7 @@ int testTaskbar() {
         return step();
     };
     if (!settle() || state.space.available!=std::vector<taskbar::Interval>{{0,100},{200,280}}) return 172;
+    if (state.plan.local.size()!=2 || state.plan.length!=180 || state.plan.local[1].offset!=100) return 200;
     auto layer=state.layer.element();
     if (!layer || layer.IsHitTestVisible() || f.root.Children().Size()!=6) return 173;
     Grid widgets;widgets.Name(L"WidgetsButton");place(widgets,0,64);f.layoutAt(320);
@@ -192,8 +193,8 @@ int testTaskbarLocal(bool dots) {
         std::wcerr<<L"local display: "<<state.status<<L" samples="<<state.samples<<L" gaps:";
         for (auto gap:state.space.available) std::wcerr<<L" "<<gap.first<<L"-"<<gap.last;
         std::wcerr<<L"\n";
-        if (state.pending && state.samples==4 && !shown)
-            dumpScreen(state.screen,{state.layer.element(),*state.pending});
+        if (!state.pending.empty() && state.samples==4 && !shown)
+            dumpScreen(state.screen,{state.layer.element(),state.pending.front().box()});
         return shown;
     };
     auto settle=[&] {

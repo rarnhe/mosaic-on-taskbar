@@ -1,3 +1,4 @@
+#include "../src/ui/taskbar/band.h"
 #include "../src/ui/taskbar/session.h"
 #include "../src/ui/taskbar/intervals.h"
 #include "../src/ui/watcher/weather_state.h"
@@ -11,6 +12,31 @@
 int main(int argc, char** argv) {
     using namespace layout;
     const std::string_view scenario=argc==2?argv[1]:"";
+    if (scenario=="band") {
+        using namespace taskbar;
+        Band group;
+        int a=0,b=1,c=2;
+        auto now=Band::Clock::now();
+        std::vector<Section> left{{0,0,30,48,1,false},{96,0,60,48,1,false}};
+        std::vector<Section> center{{40,0,120,48,1.5,false}};
+        std::vector<Section> right{{100,0,90,48,1,true}};
+        group.publish(&b,{0,0},center,now);
+        group.publish(&c,{1920,-100},right,now);
+        auto l=group.publish(&a,{-1920,300},left,now);
+        auto m=group.publish(&b,{0,0},center,now);
+        auto r=group.publish(&c,{1920,-100},right,now);
+        if (l.length!=300 || l.local.size()!=2 || l.local[1].offset!=30 ||
+            m.local[0].offset!=90 || r.local[0].offset!=210 || r.columns!=120 ||
+            m.local[0].column!=30 || r.local[0].column!=90 || r.rows!=13) return 94;
+        if (r.local[0].area.box().y!=100 || r.local[0].area.box().height!=90) return 95;
+        int extra=0;
+        if (!group.publish(&extra,{0,0},center,now).local.empty()) return 96;
+        group.remove(&a);
+        auto moved=group.publish(&c,{0,-960},right,now);
+        if (moved.local[0].offset!=0 || moved.length!=210) return 97;
+        if (group.publish(&b,{0,0},center,now+std::chrono::seconds(3)).length!=120) return 98;
+        return 0;
+    }
     if (scenario=="session") {
         taskbar::Session session;
         auto now=std::chrono::steady_clock::now();
