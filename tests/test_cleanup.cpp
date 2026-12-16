@@ -74,6 +74,12 @@ int testText() {
     if (sendDisplay(pid,{Mode::mosaic,L"x",L"invalid"})!=SendResult::rejected ||
         sendDisplay(pid,{static_cast<Mode>(3),L"x",L""})!=SendResult::rejected ||
         runtime->display()!=mosaic) return 21;
+    const wchar_t* emojiArgs[]={L"😄",L""};
+    for (int count:{2,1,2}) {
+        auto command=launcher_cli::parse(count,emojiArgs);
+        if (launcher_cli::send(pid,command)!=SendResult::accepted ||
+            runtime->display()!=Display{count==2?Mode::normal:Mode::mosaic,L"😄",L""}) return 59;
+    }
     Display upper{Mode::normal,L"标题",L""}, lower{Mode::normal,L"",L"消息"};
     if (sendDisplay(pid,upper)!=SendResult::accepted || runtime->display()!=upper ||
         sendDisplay(pid,lower)!=SendResult::accepted || runtime->display()!=lower ||
@@ -125,6 +131,10 @@ int testArguments() {
         blank.action!=Action::startup || blank.value!=Display{} ||
         both.action!=Action::startup || both.value!=Display{} ||
         parseList({}).value!=Display{} || !Display{}.empty()) return 42;
+    const auto emojiDots=parseList({L"😄"});
+    const auto emojiText=parseList({L"😄",L""});
+    if (emojiDots.action!=Action::display || emojiDots.value!=Display{Mode::mosaic,L"😄",L""} ||
+        emojiText.action!=Action::display || emojiText.value!=Display{Mode::normal,L"😄",L""}) return 58;
     for (auto option:{L"--text",L"--normal",L"--mosaic",L"--unknown-option",L"--self-test"})
         if (parseList({option,L"x"}).action!=Action::usage) return 43;
     if (parseList({L"a",L"b",L"c"}).action!=Action::usage ||
