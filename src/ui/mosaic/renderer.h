@@ -1,6 +1,5 @@
 #pragma once
-#include "directwrite.h"
-#include <memory>
+#include "raster.h"
 #include "../shared/strip.h"
 #include <winrt/Windows.UI.Xaml.Shapes.h>
 
@@ -22,24 +21,6 @@ inline Media::GeometryGroup geometry(Columns const& data,unsigned lines,double s
         }
     }
     return group;
-}
-
-// Reuse DirectWrite sampling across the slices on a dispatcher. Keep no
-// strong reference after the last renderer using this text has gone away.
-struct Raster {
-    std::wstring text;
-    unsigned rows;
-    bool vertical,square;
-    Columns data;
-};
-inline std::shared_ptr<const Raster> rasterFor(std::wstring const& text,unsigned rows,bool up,bool square) {
-    static thread_local std::weak_ptr<const Raster> last;
-    auto r=last.lock();
-    if (!r || r->text!=text || r->rows!=rows || r->vertical!=up || r->square!=square) {
-        r=std::make_shared<Raster>(Raster{text,rows,up,square,encodeAlpha(text,rows,up,square)});
-        last=r;
-    }
-    return r;
 }
 
 class Renderer {

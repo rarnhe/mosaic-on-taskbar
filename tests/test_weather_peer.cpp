@@ -64,6 +64,51 @@ void dumpScreen(display::Screen const& screen,watcher::Region const& region) {
             <<L" bounds="<<b.x<<L","<<b.y<<L","<<b.width<<L","<<b.height<<L" opacity="<<e.Opacity()<<L"\n";
     }
 }
+int testCompositionMosaic() {
+    using namespace taskbar_visual;
+    const mosaic::Columns dots{1,2,0,4};
+    for (bool up:{false,true}) for (double scale:{1.0,1.25,1.5,2.0}) {
+        auto path=dotGeometry(dots,3,scale,up);
+        UINT32 count=0;
+        winrt::check_hresult(path->GetFigureCount(&count));
+        if (count!=3) return 230;
+        D2D1_RECT_F box{};
+        winrt::check_hresult(path->GetBounds(nullptr,&box));
+        if (std::abs(box.right-(up?8:11)/scale)>0.01 ||
+            std::abs(box.bottom-(up?11:8)/scale)>0.01) return 231;
+        float area=0;
+        winrt::check_hresult(path->ComputeArea(nullptr,0.01f,&area));
+        if (std::abs(area-12/(scale*scale))>0.02) return 232;
+        auto source=winrt::make<GeometrySource>(path);
+        auto native=source.as<MosaicGeometryInterop>();
+        winrt::com_ptr<ID2D1Geometry> clone;
+        auto factory=geometryFactory();
+        winrt::check_hresult(native->TryGetGeometryUsingFactory(factory.get(),clone.put()));
+        D2D1_RECT_F other{};
+        winrt::check_hresult(clone->GetBounds(nullptr,&other));
+        if (std::abs(other.right-box.right)>0.01 || std::abs(other.bottom-box.bottom)>0.01) return 233;
+    }
+    Fixture f(false);
+    f.root.Children().Append(f.start);f.layoutAt(320);
+    Host host;
+    if (!host.ensure(f.root)) return 234;
+    auto root=host.element();
+    MosaicVisual mosaic(root.Compositor());
+    root.Children().InsertAtTop(mosaic.element());
+    if (!mosaic.configure(L"深圳鬱龍 ABC",13,1,false,false) ||
+        mosaic.element().Shapes().Size()!=1 || mosaic.element().Size().y!=38 ||
+        mosaic.columns()==0 || f.root.Children().Size()!=1) return 235;
+    auto shape=mosaic.element().Shapes().GetAt(0);
+    if (!mosaic.configure(L"深圳鬱龍 ABC",13,1,false,false) ||
+        mosaic.element().Shapes().GetAt(0)!=shape) return 236;
+    if (!mosaic.configure(L"深圳鬱龍 ABC",13,1.25,true,false) ||
+        std::abs(mosaic.element().Size().x-30.4)>0.01 ||
+        mosaic.element().Shapes().GetAt(0)==shape) return 237;
+    root.Opacity(1);
+    if (mosaic.configure(L"",13,1,false,false) || mosaic.element().Opacity()!=0) return 238;
+    host.detach();
+    return Preview::GetElementChildVisual(f.root) || f.root.Children().Size()!=1?239:0;
+}
 int testCompositionHost() {
     using taskbar_visual::Host;
     using taskbar_visual::Preview;
@@ -938,7 +983,8 @@ int main(int argc,char** argv) {
     try {
         auto manager=Hosting::WindowsXamlManager::InitializeForCurrentThread();
         const std::string_view scenario=argc==2?argv[1]:"collection";
-        const int result=scenario=="composition-host"?testCompositionHost():
+        const int result=scenario=="composition-mosaic"?testCompositionMosaic():
+                         scenario=="composition-host"?testCompositionHost():
                          scenario=="mixed-track"?testMixedTrack():
                          scenario=="desktop-track"?testDesktopTrack():
                          scenario=="taskbar-local-normal"?testTaskbarLocal(false):
