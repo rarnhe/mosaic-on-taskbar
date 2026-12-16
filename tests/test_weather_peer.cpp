@@ -64,6 +64,64 @@ void dumpScreen(display::Screen const& screen,watcher::Region const& region) {
             <<L" bounds="<<b.x<<L","<<b.y<<L","<<b.width<<L","<<b.height<<L" opacity="<<e.Opacity()<<L"\n";
     }
 }
+int testCompositionNormal() {
+    using namespace taskbar_visual;
+    auto o=outline::build(L"O",true,false,false);
+    UINT32 figures{};
+    winrt::check_hresult(o.path->GetFigureCount(&figures));
+    float area=0;
+    winrt::check_hresult(o.path->ComputeArea(nullptr,0.01f,&area));
+    auto ink=outline::inkBounds(o.path);
+    if (figures<2 || area<=0 || area>=(ink.right-ink.left)*(ink.bottom-ink.top) ||
+        o.width<=0 || o.height<=0) return 240;
+    auto combined=outline::build(L"e\u0301",true,false,true);
+    auto precomposed=outline::build(L"\u00e9",true,false,true);
+    winrt::check_hresult(combined.path->GetFigureCount(&figures));
+    if (combined.cells!=1 || combined.width!=18 || combined.height!=18 ||
+        !figures || precomposed.cells!=1) {
+        std::cerr<<"Combining cells: "<<combined.cells<<" figures: "<<figures<<"\n";
+        return 241;
+    }
+    auto whole=outline::build(L"A中🌈",true,false,false);
+    auto cells=outline::build(L"A中🌈",true,false,true);
+    auto upright=outline::build(L"A中🌈",true,true,true);
+    if (whole.width<=0 || whole.height<=0 || cells.cells!=3 || cells.width!=54 ||
+        upright.height!=54 || upright.width!=18 || upright.cells!=3) return 242;
+    auto joined=outline::build(L"👨‍👩‍👧‍👦",true,false,true);
+    auto flag=outline::build(L"🇨🇳",true,false,true);
+    if (joined.cells!=1 || flag.cells!=1) return 243;
+    auto rtl=outline::build(L"العربية",true,false,false);
+    winrt::check_hresult(rtl.path->GetFigureCount(&figures));
+    if (!figures || rtl.width<=0) return 244;
+    auto longText=outline::build(std::wstring(512,L'W'),true,false,false);
+    if (longText.width<=2048 || longText.cells!=512) return 245;
+    auto spaces=outline::build(L"   ",true,false,false);
+    if (spaces.width<=0 || spaces.cells==0) return 246;
+    Fixture f(false);
+    f.root.Children().Append(f.start);f.layoutAt(320);
+    Host host;
+    if (!host.ensure(f.root)) return 247;
+    NormalVisual normal(host.element().Compositor());
+    host.element().Children().InsertAtTop(normal.element());
+    if (!normal.configure(L"CPU 25% 中文",L"状态",false,false) ||
+        normal.title.element().Shapes().Size()!=1 || normal.message.element().Shapes().Size()!=1 ||
+        normal.element().Size().y!=normal.title.height()+normal.message.height() ||
+        f.root.Children().Size()!=1) return 248;
+    auto first=normal.title.element().Shapes().GetAt(0).as<comp::CompositionSpriteShape>();
+    auto twin=normal.title.copy().Shapes().GetAt(0).as<comp::CompositionSpriteShape>();
+    if (first==twin || first.Geometry()!=twin.Geometry() || first.FillBrush()!=twin.FillBrush()) return 249;
+    auto old=normal.title.data();
+    if (!normal.configure(L"CPU 25% 中文",L"状态",true,false) ||
+        normal.title.data()!=old || normal.title.element().Shapes().GetAt(0)!=first ||
+        first.FillBrush().as<comp::CompositionColorBrush>().Color().R!=0) return 250;
+    if (!normal.configure(L"A中🌈",L"状态",false,true,true) ||
+        normal.title.height()!=54 || normal.message.element().Offset().x!=18) return 251;
+    if (!normal.configure(L"单行",L"",false,false) || normal.message.element().Opacity()!=0 ||
+        normal.message.element().Shapes().Size()!=0) return 252;
+    if (normal.configure(L"",L"",false,false) || normal.element().Opacity()!=0) return 253;
+    host.detach();
+    return Preview::GetElementChildVisual(f.root) || f.root.Children().Size()!=1?254:0;
+}
 int testCompositionMosaic() {
     using namespace taskbar_visual;
     const mosaic::Columns dots{1,2,0,4};
@@ -983,7 +1041,8 @@ int main(int argc,char** argv) {
     try {
         auto manager=Hosting::WindowsXamlManager::InitializeForCurrentThread();
         const std::string_view scenario=argc==2?argv[1]:"collection";
-        const int result=scenario=="composition-mosaic"?testCompositionMosaic():
+        const int result=scenario=="composition-normal"?testCompositionNormal():
+                         scenario=="composition-mosaic"?testCompositionMosaic():
                          scenario=="composition-host"?testCompositionHost():
                          scenario=="mixed-track"?testMixedTrack():
                          scenario=="desktop-track"?testDesktopTrack():

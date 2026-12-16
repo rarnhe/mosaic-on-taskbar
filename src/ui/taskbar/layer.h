@@ -2,6 +2,7 @@
 #include "coordinates.h"
 #include "session.h"
 #include "../composition/mosaic.h"
+#include "../composition/normal.h"
 #include "../shared/display.h"
 
 namespace taskbar {
