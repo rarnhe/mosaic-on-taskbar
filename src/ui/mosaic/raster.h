@@ -10,12 +10,14 @@ struct Raster {
     unsigned rows;
     bool vertical,square;
     Columns data;
+    std::vector<ColoredDot> colors;
 };
 inline std::shared_ptr<const Raster> rasterFor(std::wstring const& text,unsigned rows,bool up,bool square) {
     static thread_local std::weak_ptr<const Raster> last;
     auto r=last.lock();
     if (!r || r->text!=text || r->rows!=rows || r->vertical!=up || r->square!=square) {
-        r=std::make_shared<Raster>(Raster{text,rows,up,square,encodeAlpha(text,rows,up,square)});
+        auto sampled=encodeColored(text,rows,up,square);
+        r=std::make_shared<Raster>(Raster{text,rows,up,square,std::move(sampled.data),std::move(sampled.colors)});
         last=r;
     }
     return r;

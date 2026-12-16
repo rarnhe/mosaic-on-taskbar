@@ -223,6 +223,90 @@ int testCompositionNormal() {
     host.detach();
     return Preview::GetElementChildVisual(f.root) || f.root.Children().Size()!=1?254:0;
 }
+int testMosaicEmoji() {
+    using namespace taskbar_visual;
+    using mosaic::DotColor;
+    const auto yellow=mosaic::fixedColor(255,205,48),black=mosaic::fixedColor(0,0,0);
+    // Synthetic overlapping opaque/transparent layers, including black.
+    mosaic::PalettePixel pixels[4]{};
+    for (auto& p:pixels) p.over(yellow,255);
+    pixels[0].over(black,255);pixels[1].over(black,220);
+    pixels[2].over(black,32);
+    const auto votes=mosaic::sampleColors(pixels,2,2,2,{3,3},2);
+    if (votes!=std::vector<DotColor>{black,yellow,black,yellow}) return 340;
+    const auto plain=mosaic::encodeColored(L"深圳 ABC",13);
+    if (!plain.colors.empty() || plain.data!=mosaic::encodeAlpha(L"深圳 ABC",13)) return 341;
+    // Use the system font's actual palette (no hard-coded emoji RGB).
+    auto color=mosaic::encodeColored(L"A😄中",13,false,true);
+    auto vertical=mosaic::encodeColored(L"A😄中",13,true,true);
+    if (color.data.size()!=42 || vertical.data.size()!=42 ||
+        color.colors.empty() || color.colors.size()!=vertical.colors.size()) return 342;
+    std::map<std::pair<size_t,unsigned>,DotColor> expected,actual;
+    std::map<DotColor,unsigned> palette;
+    for (auto const& dot:color.colors) {
+        if (dot.along<14 || dot.along>=27 || dot.cross>=13 || !dot.color ||
+            !(color.data[dot.along]&(mosaic::Column{1}<<dot.cross))) return 343;
+        if (!expected.emplace(std::pair<size_t,unsigned>{14+dot.cross,unsigned(dot.along-14)},dot.color).second)
+            return 344;
+        ++palette[dot.color];
+    }
+    for (auto const& dot:vertical.colors) {
+        if (dot.along>=vertical.data.size() || dot.cross>=13 ||
+            !(vertical.data[dot.along]&(mosaic::Column{1}<<dot.cross)) ||
+            !actual.emplace(std::pair<size_t,unsigned>{dot.along,dot.cross},dot.color).second) return 345;
+    }
+    if (palette.size()<2 || expected!=actual) {
+        std::cerr<<"Mosaic emoji palette count="<<palette.size()<<" colored dots="<<color.colors.size()<<"\n";
+        return 346;
+    }
+    // Common variation selector, regional pair and joined sequences remain
+    // single square glyphs, not extra invisible scalar cells.
+    if (mosaic::encodeColored(L"❤️",13,false,true).data.size()!=14 ||
+        mosaic::encodeColored(L"🇨🇳",13,false,true).data.size()!=14 ||
+        mosaic::encodeColored(L"👨‍👩‍👧‍👦",13,false,true).data.size()!=14) return 347;
+    for (bool up:{false,true}) for (double scale:{1.0,1.25,1.5,2.0}) {
+        auto r=mosaic::rasterFor(L"A😄中",13,up,true);
+        auto layers=dotLayers(*r,scale,up);
+        unsigned total=0,lit=0;
+        for (auto col:r->data) for (unsigned y=0;y<13;++y)
+            if (col&(mosaic::Column{1}<<y)) ++lit;
+        if (layers.size()!=palette.size()+1 || layers.front().color!=0) return 348;
+        for (auto const& layer:layers) {
+            UINT32 count=0;float area=0;
+            winrt::check_hresult(layer.path->GetFigureCount(&count));
+            winrt::check_hresult(layer.path->ComputeArea(nullptr,0.01f,&area));
+            if (layer.color && count!=palette[layer.color]) return 349;
+            if (std::abs(area-count*4/(scale*scale))>0.1) return 350;
+            total+=count;
+        }
+        if (lit!=total) return 351;
+    }
+    Fixture f(false);f.root.Children().Append(f.start);f.layoutAt(320);
+    Host host;if (!host.ensure(f.root)) return 352;
+    MosaicVisual visual(host.element().Compositor());
+    if (!visual.configure(L"A😄中",13,1,false,true) ||
+        visual.element().Shapes().Size()!=palette.size()+1 || visual.element().Size().y!=38) return 353;
+    auto original=visual.element().Shapes();
+    auto duplicate=visual.copy();
+    auto identity=visual.identity();
+    for (uint32_t i=0;i<original.Size();++i) {
+        auto a=original.GetAt(i).as<comp::CompositionSpriteShape>();
+        auto b=duplicate.Shapes().GetAt(i).as<comp::CompositionSpriteShape>();
+        if (a==b || a.Geometry()!=b.Geometry() || a.FillBrush()!=b.FillBrush()) return 354;
+        auto c=a.FillBrush().as<comp::CompositionColorBrush>().Color();
+        if (i && !palette.contains(mosaic::fixedColor(c.R,c.G,c.B))) return 355;
+    }
+    // Only the default foreground changes; palette brushes are preserved.
+    auto fixed=original.GetAt(1).as<comp::CompositionSpriteShape>().FillBrush().as<comp::CompositionColorBrush>();
+    auto before=fixed.Color();
+    if (!visual.configure(L"A😄中",13,1,false,true,{255,0,0,0}) ||
+        visual.identity()!=identity || fixed.Color()!=before ||
+        original.GetAt(0).as<comp::CompositionSpriteShape>().FillBrush().as<comp::CompositionColorBrush>().Color().R!=0)
+        return 356;
+    if (!visual.configure(L"普通文字",13,1,false,true) ||
+        visual.element().Shapes().Size()!=1 || visual.identity()==identity) return 357;
+    host.detach();return 0;
+}
 int testCompositionMosaic() {
     using namespace taskbar_visual;
     const mosaic::Columns dots{1,2,0,4};
@@ -502,7 +586,8 @@ int main(int argc,char** argv) {
     try {
         auto manager=Hosting::WindowsXamlManager::InitializeForCurrentThread();
         const std::string_view scenario=argc==2?argv[1]:"";
-        const int result=scenario=="composition-emoji"?testCompositionEmoji():
+        const int result=scenario=="mosaic-emoji"?testMosaicEmoji():
+                         scenario=="composition-emoji"?testCompositionEmoji():
                          scenario=="composition-track"?testCompositionTrack():
                          scenario=="composition-mixed-track"?testCompositionMixedTrack():
                          scenario=="composition-normal"?testCompositionNormal():

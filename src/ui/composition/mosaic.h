@@ -18,9 +18,12 @@ public:
     comp::ShapeVisual copy() const {
         auto next=visual.Compositor().CreateShapeVisual();
         if (shape) {
-            auto duplicate=visual.Compositor().CreateSpriteShape(shape.Geometry());
-            duplicate.FillBrush(brush);
-            next.Shapes().Append(duplicate);
+            for (auto const& item:visual.Shapes()) {
+                auto original=item.as<comp::CompositionSpriteShape>();
+                auto duplicate=visual.Compositor().CreateSpriteShape(original.Geometry());
+                duplicate.FillBrush(original.FillBrush());
+                next.Shapes().Append(duplicate);
+            }
             next.Size(visual.Size());
         }
         return next;
@@ -39,12 +42,20 @@ public:
             next=mosaic::rasterFor(text,rows,up,square);
         if (next->data.empty()) {visual.Opacity(0);return false;}
         if (next!=raster || cachedScale!=scale || cachedVertical!=up) {
-            auto geometry=dotGeometry(next->data,rows,scale,up);
-            auto nextShape=visual.Compositor().CreateSpriteShape(compositionGeometry(visual.Compositor(),geometry));
-            nextShape.FillBrush(brush);
+            auto compositor=visual.Compositor();
+            std::vector<comp::CompositionSpriteShape> shapes;
+            for (auto const& layer:dotLayers(*next,scale,up)) {
+                auto nextShape=compositor.CreateSpriteShape(compositionGeometry(compositor,layer.path));
+                auto fill=brush;
+                if (layer.color) fill=compositor.CreateColorBrush({255,
+                    static_cast<uint8_t>(layer.color>>16),static_cast<uint8_t>(layer.color>>8),
+                    static_cast<uint8_t>(layer.color)});
+                nextShape.FillBrush(fill);
+                shapes.push_back(nextShape);
+            }
             visual.Shapes().Clear();
-            visual.Shapes().Append(nextShape);
-            shape=nextShape;
+            for (auto const& nextShape:shapes) visual.Shapes().Append(nextShape);
+            shape=shapes.front();
             raster=std::move(next);
             cachedScale=scale;cachedVertical=up;
         }
