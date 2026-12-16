@@ -28,15 +28,18 @@ inline winrt::Windows::UI::Color textColor(bool title,bool light) {
 }
 class NormalRow {
     comp::ShapeVisual visual{nullptr};
-    comp::CompositionPathGeometry geometry{nullptr};
+    struct Layer {comp::CompositionPathGeometry geometry;comp::CompositionColorBrush brush;};
+    std::vector<Layer> layers;
     comp::CompositionColorBrush brush{nullptr};
     std::shared_ptr<const NormalRaster> raster;
     void populate(comp::ShapeVisual const& target) const {
-        if (!raster || !geometry) {target.Opacity(0);return;}
+        if (!raster) {target.Opacity(0);return;}
         auto const& plan=raster->plan;
-        auto shape=target.Compositor().CreateSpriteShape(geometry);
-        shape.FillBrush(brush);shape.Offset({plan.x,plan.y});
-        target.Shapes().Append(shape);
+        for (auto const& layer:layers) {
+            auto shape=target.Compositor().CreateSpriteShape(layer.geometry);
+            shape.FillBrush(layer.brush);shape.Offset({plan.x,plan.y});
+            target.Shapes().Append(shape);
+        }
         target.Size({plan.width,plan.height});
         target.Opacity(1);
     }
@@ -54,16 +57,29 @@ public:
     }
     void clear() {
         visual.Opacity(0);visual.Shapes().Clear();visual.Size({0,0});
-        raster.reset();geometry=nullptr;
+        raster.reset();layers.clear();
     }
     void configure(std::wstring_view text,bool title,bool light,bool up,bool mixed) {
         if (text.empty()) {if (raster) clear();return;}
         if (brush.Color()!=textColor(title,light)) brush.Color(textColor(title,light));
         if (raster && raster->text==text && raster->title==title && raster->up==up && raster->mixed==mixed) return;
         auto next=normalRaster(text,title,up,mixed);
-        auto nextGeometry=compositionGeometry(visual.Compositor(),next->plan.path);
+        auto compositor=visual.Compositor();
+        std::vector<Layer> nextLayers;
+        // Keep plain text batched into one shape. Color outlines are appended
+        // in DirectWrite palette order, and shared by the scrolling replica.
+        nextLayers.push_back({compositionGeometry(compositor,next->plan.path),brush});
+        for (auto const& layer:next->plan.layers) {
+            auto fill=brush;
+            if (layer.color) {
+                auto color=*layer.color;
+                if (!title) color.A=static_cast<uint8_t>((unsigned(color.A)*179+127)/255);
+                fill=compositor.CreateColorBrush(color);
+            }
+            nextLayers.push_back({compositionGeometry(compositor,layer.path),fill});
+        }
         visual.Shapes().Clear();
-        raster=std::move(next);geometry=nextGeometry;
+        raster=std::move(next);layers=std::move(nextLayers);
         populate(visual);
     }
 };

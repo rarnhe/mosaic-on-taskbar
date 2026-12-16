@@ -54,6 +54,9 @@ public:
                 plan.squareDots()?dots.period():length,loop,epoch);
         }
         mosaicTrack.hide();
+        if (value.mode!=weather_ipc::Mode::normal && value.mode!=weather_ipc::Mode::nativeText) {
+            first.hide();second.hide();return false;
+        }
         title.configure(value.title,true,light,up,plan.mixedAxes);
         message.configure(value.message,false,light,up,plan.mixedAxes);
         const auto a=up?title.width():title.height(),b=up?message.width():message.height();

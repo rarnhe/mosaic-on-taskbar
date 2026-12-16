@@ -93,12 +93,14 @@ private:
             state.space={};
             state.status=L"waiting for desktop position";
         }
+        const auto mode=frame.content.mode;
         const bool shown=located && state.render(host,view,std::move(frame.content),dt,frame.epoch);
         std::wostringstream line;
         line<<L"Taskbar "<<(primary?L"primary":view.map?L"secondary":L"local")
             <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
             <<L" start="<<bool(view.native.start)<<L" task="<<bool(view.native.task)
             <<L" occupied="<<state.space.occupied.size()<<L" gaps="<<state.space.available.size()
+            <<L" mode="<<(mode==weather_ipc::Mode::mosaic?L"mosaic":L"normal")
             <<L" visible="<<shown<<L" status="<<state.status;
         const auto origin=view.origin();
         line<<L" origin=("<<origin.first<<L","<<origin.second<<L")"

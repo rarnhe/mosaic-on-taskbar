@@ -110,6 +110,61 @@ int testCompositionMixedTrack() {
     if (screen.dotTrack().element().Opacity()!=0) return 273;
     return 0;
 }
+int testCompositionEmoji() {
+    using namespace taskbar_visual;
+    // Segoe UI Emoji's standard smiling face has COLR/CPAL layers on Windows.
+    // Validate real nonempty curves and distinct palette colors, not just
+    // that a shape exists or that a Unicode surrogate was accepted.
+    for (bool up:{false,true}) for (bool mixed:{false,true}) {
+        auto plan=outline::build(L"A😄中",true,up,mixed);
+        std::vector<winrt::Windows::UI::Color> colors;
+        for (auto const& layer:plan.layers) {
+            UINT32 figures{};winrt::check_hresult(layer.path->GetFigureCount(&figures));
+            if (!figures) return 320;
+            if (layer.color && std::find(colors.begin(),colors.end(),*layer.color)==colors.end())
+                colors.push_back(*layer.color);
+        }
+        if (colors.size()<2 || plan.cells!=3 || plan.width<=0 || plan.height<=0) {
+            std::cerr<<"Emoji color layers="<<plan.layers.size()<<" distinct colors="<<colors.size()<<"\n";
+            return 321;
+        }
+    }
+    Fixture f(false);
+    f.start.Width(200);f.root.Children().Append(f.start);f.layoutAt(320);
+    taskbar::TaskbarState state;
+    weather_ipc::Display value{weather_ipc::Mode::normal,L"😄",L""};
+    auto step=[&]{return state.render(f.root,taskbar::measure(f.root),value,0.1);};
+    for(int i=0;i<5;++i) step();
+    if (!step() || state.screens.size()!=1) return 322;
+    auto& screen=*state.screens.front();
+    auto data=screen.titleData();
+    if (!data || data->plan.layers.size()<2 ||
+        screen.titleTrack().element().Opacity()!=1 || screen.dotTrack().element().Opacity()!=0) return 323;
+    auto normal=screen.titleTrack().animationTarget().Children();
+    auto copy=screen.titleTrack().duplicate().as<comp::ShapeVisual>();
+    if (copy.Shapes().Size()!=data->plan.layers.size()+1) return 324;
+    auto first=copy.Shapes().GetAt(1).as<comp::CompositionSpriteShape>();
+    value.mode=weather_ipc::Mode::mosaic;
+    if (!step() || screen.titleTrack().element().Opacity()!=0 ||
+        screen.messageTrack().element().Opacity()!=0 || screen.dotTrack().element().Opacity()!=1 ||
+        !screen.dotIdentity()) return 325;
+    auto dots=screen.dotIdentity();
+    value.mode=weather_ipc::Mode::normal;
+    if (!step() || screen.titleData()!=data || screen.dotIdentity()!=dots ||
+        screen.dotTrack().element().Opacity()!=0 || screen.titleTrack().element().Opacity()!=1) return 326;
+    if (screen.titleTrack().duplicate().as<comp::ShapeVisual>().Shapes().GetAt(1)!=first) return 327;
+    NormalVisual rows(state.layer.element().Compositor());
+    if (!rows.configure(L"😄",L"😄",false,false) || rows.title.element().Shapes().Size()<3 ||
+        rows.message.element().Shapes().Size()<3) return 328;
+    auto layer=rows.title.element().Shapes().GetAt(1).as<comp::CompositionSpriteShape>();
+    auto before=layer.FillBrush().as<comp::CompositionColorBrush>().Color();
+    auto duplicate=rows.title.copy().Shapes().GetAt(1).as<comp::CompositionSpriteShape>();
+    if (duplicate.Geometry()!=layer.Geometry() || duplicate.FillBrush()!=layer.FillBrush()) return 329;
+    if (!rows.configure(L"😄",L"😄",true,false) ||
+        rows.title.element().Shapes().GetAt(1)!=layer ||
+        (data->plan.layers.front().color && layer.FillBrush().as<comp::CompositionColorBrush>().Color()!=before)) return 330;
+    state.clear();return 0;
+}
 int testCompositionNormal() {
     using namespace taskbar_visual;
     auto o=outline::build(L"O",true,false,false);
@@ -447,7 +502,8 @@ int main(int argc,char** argv) {
     try {
         auto manager=Hosting::WindowsXamlManager::InitializeForCurrentThread();
         const std::string_view scenario=argc==2?argv[1]:"";
-        const int result=scenario=="composition-track"?testCompositionTrack():
+        const int result=scenario=="composition-emoji"?testCompositionEmoji():
+                         scenario=="composition-track"?testCompositionTrack():
                          scenario=="composition-mixed-track"?testCompositionMixedTrack():
                          scenario=="composition-normal"?testCompositionNormal():
                          scenario=="composition-mosaic"?testCompositionMosaic():

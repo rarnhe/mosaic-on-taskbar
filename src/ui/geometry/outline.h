@@ -1,6 +1,8 @@
 #pragma once
 #include "path.h"
 #include <dwrite.h>
+#include <dwrite_2.h>
+#include <optional>
 #include <algorithm>
 #include <atomic>
 #include <string_view>
@@ -8,6 +10,16 @@
 
 namespace outline {
 using Path=winrt::com_ptr<ID2D1PathGeometry>;
+using Color=winrt::Windows::UI::Color;
+// A palette entry is independent of the taskbar theme. 0xffff denotes
+// the text foreground; keep it dynamic rather than baking in a color.
+struct ColorLayer {Path path;std::optional<Color> color;};
+inline uint8_t channel(float value) {
+    return static_cast<uint8_t>(std::lround(std::clamp(value,0.0f,1.0f)*255));
+}
+inline Color paletteColor(DWRITE_COLOR_F const& c) {
+    return {channel(c.a),channel(c.r),channel(c.g),channel(c.b)};
+}
 
 // Forward DirectWrite's Bezier outlines directly into one winding path.
 // DirectWrite sets the fill mode for each glyph run; the final sink must
@@ -54,9 +66,20 @@ public:
 };
 class Renderer final : public IDWriteTextRenderer {
     ID2D1GeometrySink* sink;
+    ID2D1Factory* geometryFactory;
+    IDWriteFactory2* colors;
+    std::vector<ColorLayer>& layers;
     std::atomic<ULONG> refs{1};
+    static HRESULT emit(ID2D1GeometrySink* target,FLOAT x,FLOAT y,DWRITE_GLYPH_RUN const& run) {
+        winrt::com_ptr<Sink> shifted;
+        shifted.attach(new Sink(target,x,y));
+        return run.fontFace->GetGlyphRunOutline(run.fontEmSize,run.glyphIndices,
+            run.glyphAdvances,run.glyphOffsets,run.glyphCount,run.isSideways,
+            (run.bidiLevel&1)!=0,shifted.get());
+    }
 public:
-    explicit Renderer(ID2D1GeometrySink* value):sink(value){}
+    Renderer(ID2D1GeometrySink* value,ID2D1Factory* factory,IDWriteFactory2* colorFactory,
+             std::vector<ColorLayer>& result):sink(value),geometryFactory(factory),colors(colorFactory),layers(result){}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) noexcept override {
         if (!out) return E_POINTER;
         *out=nullptr;
@@ -74,15 +97,36 @@ public:
     HRESULT STDMETHODCALLTYPE DrawUnderline(void*,FLOAT,FLOAT,DWRITE_UNDERLINE const*,IUnknown*) noexcept override {return S_OK;}
     HRESULT STDMETHODCALLTYPE DrawStrikethrough(void*,FLOAT,FLOAT,DWRITE_STRIKETHROUGH const*,IUnknown*) noexcept override {return S_OK;}
     HRESULT STDMETHODCALLTYPE DrawInlineObject(void*,FLOAT,FLOAT,IDWriteInlineObject*,BOOL,BOOL,IUnknown*) noexcept override {return E_NOTIMPL;}
-    HRESULT STDMETHODCALLTYPE DrawGlyphRun(void*,FLOAT x,FLOAT y,DWRITE_MEASURING_MODE,
-        DWRITE_GLYPH_RUN const* run,DWRITE_GLYPH_RUN_DESCRIPTION const*,IUnknown*) noexcept override {
+    HRESULT STDMETHODCALLTYPE DrawGlyphRun(void*,FLOAT x,FLOAT y,DWRITE_MEASURING_MODE mode,
+        DWRITE_GLYPH_RUN const* run,DWRITE_GLYPH_RUN_DESCRIPTION const* description,IUnknown*) noexcept override {
         if (!run || !run->glyphCount) return S_OK;
         try {
-            winrt::com_ptr<Sink> shifted;
-            shifted.attach(new Sink(sink,x,y));
-            return run->fontFace->GetGlyphRunOutline(run->fontEmSize,run->glyphIndices,
-                run->glyphAdvances,run->glyphOffsets,run->glyphCount,run->isSideways,
-                (run->bidiLevel&1)!=0,shifted.get());
+            if (!colors) return emit(sink,x,y,*run);
+            winrt::com_ptr<IDWriteColorGlyphRunEnumerator> runs;
+            auto hr=colors->TranslateColorGlyphRun(x,y,run,description,mode,nullptr,0,runs.put());
+            // IDWriteFactory2 enumerates COLR/CPAL outline layers only.
+            // Fonts without supported color outlines retain their monochrome
+            // glyphs. Never route Normal to Mosaic or a bitmap renderer.
+            if (hr==DWRITE_E_NOCOLOR) return emit(sink,x,y,*run);
+            winrt::check_hresult(hr);
+            BOOL more=FALSE;
+            while (true) {
+                winrt::check_hresult(runs->MoveNext(&more));
+                if (!more) break;
+                DWRITE_COLOR_GLYPH_RUN const* layer=nullptr;
+                winrt::check_hresult(runs->GetCurrentRun(&layer));
+                Path path;winrt::check_hresult(geometryFactory->CreatePathGeometry(path.put()));
+                winrt::com_ptr<ID2D1GeometrySink> target;
+                winrt::check_hresult(path->Open(target.put()));
+                target->SetFillMode(D2D1_FILL_MODE_WINDING);
+                const auto emitted=emit(target.get(),layer->baselineOriginX,layer->baselineOriginY,layer->glyphRun);
+                const auto closed=target->Close();
+                winrt::check_hresult(emitted);winrt::check_hresult(closed);
+                UINT32 figures{};winrt::check_hresult(path->GetFigureCount(&figures));
+                if (figures) layers.push_back({std::move(path),
+                    layer->paletteIndex==0xffff?std::nullopt:std::optional<Color>{paletteColor(layer->runColor)}});
+            }
+            return S_OK;
         } catch (...) {return winrt::to_hresult();}
     }
 };
@@ -100,6 +144,9 @@ public:
             title?12.0f:11.0f,L"zh-CN",format.put()));
         winrt::check_hresult(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
     }
+    winrt::com_ptr<IDWriteFactory2> colorFactory() const {
+        return factory.try_as<IDWriteFactory2>();
+    }
     winrt::com_ptr<IDWriteTextLayout> shape(std::wstring_view text) const {
         winrt::com_ptr<IDWriteTextLayout> result;
         winrt::check_hresult(factory->CreateTextLayout(text.data(),static_cast<UINT32>(text.size()),
@@ -107,11 +154,12 @@ public:
         return result;
     }
 };
-inline Path pathFor(ID2D1Factory* factory,IDWriteTextLayout* layout) {
+inline Path pathFor(ID2D1Factory* factory,IDWriteTextLayout* layout,IDWriteFactory2* colors,
+                    std::vector<ColorLayer>& layers) {
     Path path;winrt::check_hresult(factory->CreatePathGeometry(path.put()));
     winrt::com_ptr<ID2D1GeometrySink> sink;winrt::check_hresult(path->Open(sink.put()));
     sink->SetFillMode(D2D1_FILL_MODE_WINDING);
-    winrt::com_ptr<Renderer> renderer;renderer.attach(new Renderer(sink.get()));
+    winrt::com_ptr<Renderer> renderer;renderer.attach(new Renderer(sink.get(),factory,colors,layers));
     const auto hr=layout->Draw(nullptr,renderer.get(),0,0);
     const auto closed=sink->Close();
     winrt::check_hresult(hr);winrt::check_hresult(closed);
@@ -123,6 +171,28 @@ inline D2D1_RECT_F inkBounds(Path const& path) {
     D2D1_RECT_F b{};
     if (figures) winrt::check_hresult(path->GetBounds(nullptr,&b));
     return b;
+}
+inline D2D1_RECT_F allBounds(Path const& path,std::vector<ColorLayer> const& layers) {
+    D2D1_RECT_F result{};
+    bool have=false;
+    auto add=[&](Path const& p) {
+        auto b=inkBounds(p);
+        if (b.right<=b.left || b.bottom<=b.top) return;
+        if (!have) {result=b;have=true;return;}
+        result.left=(std::min)(result.left,b.left);result.top=(std::min)(result.top,b.top);
+        result.right=(std::max)(result.right,b.right);result.bottom=(std::max)(result.bottom,b.bottom);
+    };
+    add(path);for (auto const& layer:layers) add(layer.path);
+    return result;
+}
+inline Path translated(ID2D1Factory* factory,Path const& from,float x,float y,float scale) {
+    Path result;winrt::check_hresult(factory->CreatePathGeometry(result.put()));
+    winrt::com_ptr<ID2D1GeometrySink> sink;winrt::check_hresult(result->Open(sink.put()));
+    sink->SetFillMode(D2D1_FILL_MODE_WINDING);
+    winrt::com_ptr<Sink> shifted;shifted.attach(new Sink(sink.get(),x,y,scale));
+    const auto hr=from->Simplify(D2D1_GEOMETRY_SIMPLIFICATION_OPTION_CUBICS_AND_LINES,nullptr,0.01f,shifted.get());
+    const auto closed=sink->Close();winrt::check_hresult(hr);winrt::check_hresult(closed);
+    return result;
 }
 inline uint32_t scalar(std::wstring_view text,size_t index,size_t* next=nullptr) {
     uint32_t c=static_cast<uint16_t>(text[index++]);
@@ -186,6 +256,7 @@ inline std::vector<Span> cellSpans(std::wstring_view text,IDWriteTextLayout* lay
 }
 struct Plan {
     Path path;
+    std::vector<ColorLayer> layers;
     float width=0,height=0,x=0,y=0;
     size_t cells=0;
     double length(bool vertical) const {return vertical?height:width;}
@@ -199,9 +270,10 @@ inline Plan build(std::wstring_view text,bool title,bool up,bool mixed) {
     const auto spans=cellSpans(text,line.get());
     plan.cells=spans.size();
     auto factory=taskbar_visual::geometryFactory();
+    auto colors=layouts.colorFactory();
     if (!up && !mixed) {
-        plan.path=pathFor(factory.get(),line.get());
-        auto ink=inkBounds(plan.path);
+        plan.path=pathFor(factory.get(),line.get(),colors.get(),plan.layers);
+        auto ink=allBounds(plan.path,plan.layers);
         DWRITE_TEXT_METRICS m{};
         winrt::check_hresult(line->GetMetrics(&m));
         const float left=(std::min)(0.0f,ink.left),top=(std::min)(0.0f,ink.top);
@@ -217,8 +289,9 @@ inline Plan build(std::wstring_view text,bool title,bool up,bool mixed) {
     sink->SetFillMode(D2D1_FILL_MODE_WINDING);
     for (size_t i=0;i<spans.size();++i) {
         auto cell=layouts.shape(text.substr(spans[i].start,spans[i].length));
-        auto path=pathFor(factory.get(),cell.get());
-        auto ink=inkBounds(path);
+        std::vector<ColorLayer> layers;
+        auto path=pathFor(factory.get(),cell.get(),colors.get(),layers);
+        auto ink=allBounds(path,layers);
         const float w=ink.right-ink.left,h=ink.bottom-ink.top;
         if (w<=0 || h<=0) continue; // spaces have an advance, not ink
         const float scale=(std::min)(1.0f,(pitch-1)/(std::max)(w,h));
@@ -227,6 +300,8 @@ inline Plan build(std::wstring_view text,bool title,bool up,bool mixed) {
         winrt::com_ptr<Sink> shifted;shifted.attach(new Sink(sink.get(),x,y,scale));
         winrt::check_hresult(path->Simplify(D2D1_GEOMETRY_SIMPLIFICATION_OPTION_CUBICS_AND_LINES,
             nullptr,0.01f,shifted.get()));
+        for (auto const& layer:layers)
+            plan.layers.push_back({translated(factory.get(),layer.path,x,y,scale),layer.color});
     }
     winrt::check_hresult(sink->Close());
     plan.width=up?pitch:pitch*spans.size();

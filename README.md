@@ -63,7 +63,7 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 
 按虚拟桌面显示器左边界、上边界依次排列空闲区，允许负坐标。首次安全挂载需要连续四次稳定测量，之后应用开关、居中/左对齐切换或间隙尺寸变化直接更新裁剪和逻辑偏移，不再全屏隐藏等待稳定。若布局暂不可测或空闲区完全被占据，则隐藏并保留几何缓存，恢复时按原时间起点继续。
 
-- Normal：DirectWrite TextLayout → Glyph Outline → CompositionPathGeometry → ShapeVisual。保留双行、主题和 upright 竖排；混合方向使用 18 DIP 字格及常见组合字符分组。彩色 Emoji 和小字号 ClearType 不保证与原 TextBlock 完全相同。
+- Normal：DirectWrite TextLayout → Glyph Outline → CompositionPathGeometry → ShapeVisual。保留双行、主题和 upright 竖排；混合方向使用 18 DIP 字格及常见组合字符分组。支持 DirectWrite COLR/CPAL 彩色矢量 Emoji（如 😄），不支持的色彩格式仍使用单色轮廓；小字号 ClearType 不保证与原 TextBlock 完全相同。
 - Mosaic：DirectWrite Alpha → Columns → CompositionPathGeometry → ShapeVisual。保留 2×2 物理像素、1px 间隔及混合 DPI/方向映射。
 - Direct2D 仅在 src/ui/geometry 中创建和处理与设备无关的路径，不负责绘制；不使用 D3D11、DrawingSurface、纹理或绘图上下文。Composition 的固定裁剪、全局偏移和动画位移分别位于独立 Visual，横向向左，竖向向上。Normal 每秒 24 DIP、Mosaic 每 100ms 一列（混合字格保持同一进度），不支持动画定位时按同一 epoch 计算位移。
 - 单任务栏允许安全的本地坐标；多任务栏未定位时暂不加入显示带，不猜测物理位置。真实屏幕间同步可能有刷新率误差，Explorer 重启后仍需重新发送内容。
@@ -80,7 +80,7 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 Get-Content .\WeatherXaml.log -Tail 100 | Select-String "Taskbar|HRESULT"
 ~~~
 
-日志中 `Taskbar primary` 表示主任务栏，`secondary` 表示副屏，`local` 表示尚未确定桌面位置。查看 `status`、`origin`、`totalDip`、`range`、`offset` 和 `dotOffset` 核对每段的物理位置及逻辑偏移。`visible=1` 只表示显示层已完成放置，实际可见性需要目视确认。
+日志中 `Taskbar primary` 表示主任务栏，`secondary` 表示副屏，`local` 表示尚未确定桌面位置。查看 `mode`、`status`、`origin`、`totalDip`、`range`、`offset` 和 `dotOffset` 核对每段的物理位置及逻辑偏移。`visible=1` 只表示显示层已完成放置，实际可见性需要目视确认。
 
 1. 关闭小组件后冷启动，分别发送单字段、双字段内容。再打开小组件，检查重排和点击穿透。
 2. 切换居中和靠左，增减图标，展开搜索框，检查图标、托盘和显示层不重叠。
