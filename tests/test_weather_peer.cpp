@@ -64,6 +64,44 @@ void dumpScreen(display::Screen const& screen,watcher::Region const& region) {
             <<L" bounds="<<b.x<<L","<<b.y<<L","<<b.width<<L","<<b.height<<L" opacity="<<e.Opacity()<<L"\n";
     }
 }
+int testCompositionHost() {
+    using taskbar_visual::Host;
+    using taskbar_visual::Preview;
+    Fixture f(false),g(false);
+    f.root.Children().Append(f.start);f.layoutAt(320);
+    const auto before=watcher::bounds(f.start,f.root);
+    const auto count=f.root.Children().Size();
+    Host host,duplicate;
+    if (!host.ensure(f.root) || !host.intact(f.root)) return 220;
+    auto owned=host.element();
+    auto compositor=owned.Compositor();
+    auto sprite=compositor.CreateSpriteVisual();
+    sprite.Size({20,20});
+    sprite.Brush(compositor.CreateColorBrush({255,255,255,255}));
+    owned.Children().InsertAtTop(sprite);
+    owned.Opacity(1);
+    if (!host.ensure(f.root) || host.element()!=owned || duplicate.ensure(f.root)) return 221;
+    f.layoutAt(400);
+    if (!host.ensure(f.root) || owned.Size().x!=400 || owned.Size().y!=48 ||
+        owned.Children().Count()!=1 || f.root.Children().Size()!=count) return 222;
+    f.layoutAt(320);
+    auto after=watcher::bounds(f.start,f.root);
+    if (before.x!=after.x || before.width!=after.width) return 223;
+    auto foreign=compositor.CreateContainerVisual();
+    Preview::SetElementChildVisual(f.root,foreign);
+    if (host.ensure(f.root) || Preview::GetElementChildVisual(f.root)!=foreign) return 224;
+    host.detach();
+    if (Preview::GetElementChildVisual(f.root)!=foreign || owned.Children().Count()!=0) return 225;
+    Preview::SetElementChildVisual(f.root,nullptr);
+    if (!host.ensure(f.root) || !host.ensure(g.root) || Preview::GetElementChildVisual(f.root) ||
+        !host.intact(g.root)) return 226;
+    host.hide();
+    if (host.element().Opacity()!=0) return 227;
+    host.detach();host.detach();
+    if (Preview::GetElementChildVisual(g.root) || g.root.Children().Size()!=0 ||
+        f.root.Children().Size()!=count) return 228;
+    return 0;
+}
 int testTaskbar() {
     Fixture f;
     f.root.Children().Clear();
@@ -900,7 +938,8 @@ int main(int argc,char** argv) {
     try {
         auto manager=Hosting::WindowsXamlManager::InitializeForCurrentThread();
         const std::string_view scenario=argc==2?argv[1]:"collection";
-        const int result=scenario=="mixed-track"?testMixedTrack():
+        const int result=scenario=="composition-host"?testCompositionHost():
+                         scenario=="mixed-track"?testMixedTrack():
                          scenario=="desktop-track"?testDesktopTrack():
                          scenario=="taskbar-local-normal"?testTaskbarLocal(false):
                          scenario=="taskbar-local-mosaic"?testTaskbarLocal(true):
