@@ -1,4 +1,4 @@
-void QueueTaskbar(FrameworkElement const& target,std::shared_ptr<cleanup::Runtime> const& runtime) {
+void QueueTaskbar(FrameworkElement const& target,std::shared_ptr<bridge::Runtime> const& runtime) {
     if (runtime->stopping()) return;
     auto& watches=LocalTaskbars()->watches;
     std::erase_if(watches, [](auto const& watch) {
@@ -10,12 +10,12 @@ void QueueTaskbar(FrameworkElement const& target,std::shared_ptr<cleanup::Runtim
     Log(L"Taskbar target registered class="+std::wstring(get_class_name(target).c_str())+L" name="+std::wstring(target.Name().c_str()));
     auto watch=std::make_shared<TaskbarWatch>(target,runtime);
     watches.push_back(watch);
-    try { watch->listen(target); }
+    try { watch->listen(target); DumpTaskbar(target,L"host registered"); }
     catch (...) { watch->close(); std::erase(watches,watch); throw; }
 }
 // Run one bounded root scan per dispatcher tick. Initial Add notifications can
 // precede the completed template; retry a missed root rather than blacklist it.
-void ScanPending(std::shared_ptr<cleanup::Runtime> const& runtime) {
+void ScanPending(std::shared_ptr<bridge::Runtime> const& runtime) {
     auto& state=*LocalTaskbars();
     if (runtime->stopping()) { state.discoveryTimer.Stop(); return; }
     std::erase_if(state.roots,[](auto const& r){return !r.node.get();});
@@ -55,7 +55,7 @@ void ScanPending(std::shared_ptr<cleanup::Runtime> const& runtime) {
         Log(L"Taskbar discovery scan budget complete; awaiting new tree notifications");
     }
 }
-void QueueRoot(DependencyObject const& root,std::shared_ptr<cleanup::Runtime> const& runtime,bool rearm) {
+void QueueRoot(DependencyObject const& root,std::shared_ptr<bridge::Runtime> const& runtime,bool rearm) {
     if (!root) return;
     auto& state=*LocalTaskbars();
     std::erase_if(state.roots,[](auto const& r){return !r.node.get();});
@@ -83,7 +83,7 @@ void QueueRoot(DependencyObject const& root,std::shared_ptr<cleanup::Runtime> co
     state.discoveryTimer.Start();
 }
 void ObserveElement(FrameworkElement const& element,bool candidate,bool rootEvent,
-                    std::shared_ptr<cleanup::Runtime> const& runtime) {
+                    std::shared_ptr<bridge::Runtime> const& runtime) {
     if (runtime->stopping()) return;
     auto dispatcher=element.Dispatcher();
     if (!runtime->trackUi(reinterpret_cast<uintptr_t>(get_abi(dispatcher)),LocalTaskbars(),[dispatcher] { return ClearDispatcher(dispatcher); })) return;

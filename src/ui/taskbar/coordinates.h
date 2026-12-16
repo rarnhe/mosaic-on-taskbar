@@ -1,7 +1,7 @@
 #pragma once
 #include "tree.h"
 #include "band.h"
-#include "../../interface/text.h"
+#include "../../interface/transport.h"
 #include <winrt/Windows.UI.Xaml.Automation.Peers.h>
 #include <mutex>
 #include <map>
@@ -149,7 +149,7 @@ struct Surface {
     bool primary() const {
         if (map) return map->primary;
         // A lone taskbar can render locally even without automation peers.
-        return weather_ipc::taskbarPid()==GetCurrentProcessId() &&
+        return taskbar_ipc::taskbarPid()==GetCurrentProcessId() &&
             !FindWindowW(L"Shell_SecondaryTrayWnd",nullptr);
     }
 };

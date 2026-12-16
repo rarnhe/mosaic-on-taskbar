@@ -49,27 +49,25 @@ function Compare-Or-Write([string]$Name, [string]$Value) {
 
 # The generated header has an explicit, deterministic module order.
 $headers = @(
-    'ui/shared/identity.h',
-    'interface/text.h',
+    'ui/bridge/identity.h',
+    'interface/transport.h',
+    'interface/sprite.h',
     'launcher/arguments.h',
     'diagnostics/diagnostics.h',
     'diagnostics/async_log.h',
     'ui/watcher/layout_policy.h',
     'ui/taskbar/layer.h',
-    'unload/cleanup_request.h',
-    'unload/cleanup_runtime.h'
+    'ui/bridge/runtime.h'
 )
 $headerBody = [string]::Join($lf, @($headers | ForEach-Object { Expand-File (Join-Path $sourceRoot $_) $true }))
 $header = "#pragma once" + $lf + "// GENERATED from src by scripts/create_main.bat; do not edit manually." + $lf + $headerBody
 $launcher = Expand-File (Join-Path $sourceRoot 'launcher/launcher.cpp') $false
-$xaml = Expand-File (Join-Path $sourceRoot 'ui/xaml/weather_xaml.cpp') $false
-$unload = Expand-File (Join-Path $sourceRoot 'unload/unload_xaml.cpp') $false
+$bridge = Expand-File (Join-Path $sourceRoot 'ui/bridge/bridge.cpp') $false
 $cpp = '#include "main.h"' + $lf +
     '// GENERATED from src by scripts/create_main.bat; do not edit manually.' + $lf +
-    '#if (defined(WEATHER_BUILD_LAUNCHER) + defined(WEATHER_BUILD_DLL) + defined(WEATHER_BUILD_UNLOAD)) != 1' + $lf +
-    '#error Select exactly one Weather_Start entry point' + $lf +
-    '#elif defined(WEATHER_BUILD_LAUNCHER)' + $lf + $launcher + $lf +
-    '#elif defined(WEATHER_BUILD_DLL)' + $lf + $xaml + $lf +
-    '#elif defined(WEATHER_BUILD_UNLOAD)' + $lf + $unload + $lf + '#endif' + $lf
+    '#if (defined(TASKBAR_BUILD_LAUNCHER) + defined(TASKBAR_BUILD_DLL)) != 1' + $lf +
+    '#error Select exactly one MosaicTaskbar entry point' + $lf +
+    '#elif defined(TASKBAR_BUILD_LAUNCHER)' + $lf + $launcher + $lf +
+    '#elif defined(TASKBAR_BUILD_DLL)' + $lf + $bridge + $lf + '#endif' + $lf
 Compare-Or-Write 'main.h' $header
 Compare-Or-Write 'main.cpp' $cpp

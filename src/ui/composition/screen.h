@@ -29,12 +29,12 @@ public:
     Track const& dotTrack() const {return mosaicTrack;}
     auto titleData() const {return title.data();}
     auto dotIdentity() const {return dots.identity();}
-    bool draw(taskbar::Slice const& slice,taskbar::Plan const& plan,weather_ipc::Display const& value,
+    bool draw(taskbar::Slice const& slice,taskbar::Plan const& plan,taskbar_ipc::Display const& value,
               bool light,Clock::time_point epoch) {
         auto area=slice.area;
         auto box=layout::flow(area.box(),area.vertical);
         const bool up=area.vertical;
-        if (value.mode==weather_ipc::Mode::mosaic) {
+        if (value.mode==taskbar_ipc::Mode::mosaic) {
             first.hide();second.hide();
             const unsigned rows=area.rows(),count=area.columns();
             if (!rows || !count || !dots.configure(value.title,rows,area.scale,up,plan.squareDots())) {
@@ -54,7 +54,7 @@ public:
                 plan.squareDots()?dots.period():length,loop,epoch);
         }
         mosaicTrack.hide();
-        if (value.mode!=weather_ipc::Mode::normal && value.mode!=weather_ipc::Mode::nativeText) {
+        if (value.mode!=taskbar_ipc::Mode::normal && value.mode!=taskbar_ipc::Mode::nativeText) {
             first.hide();second.hide();return false;
         }
         title.configure(value.title,true,light,up,plan.mixedAxes);

@@ -1,6 +1,6 @@
 #pragma once
 #include "host.h"
-#include "../shared/motion.h"
+#include "motion.h"
 #include "../watcher/layout_policy.h"
 #include <chrono>
 

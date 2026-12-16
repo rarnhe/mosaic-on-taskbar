@@ -1,6 +1,5 @@
 #pragma once
 #include "layout_policy.h"
-#include "../shared/identity.h"
 // All partial and full WinRT Automation projections need the same macro state.
 #undef GetClassName
 #undef GetCurrentTime

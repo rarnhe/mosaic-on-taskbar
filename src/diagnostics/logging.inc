@@ -20,7 +20,7 @@ void LogException(std::wstring_view stage) noexcept {
 }
 // Read-only snapshot of actual XAML elements. Parent and child handles in the
 // callback log reconstruct the full observed tree, while the local snapshot
-// captures layout of the weather subtree and its ancestors.
+// captures layout of the taskbar subtree and its ancestors.
 void Describe(FrameworkElement const& e,std::wostringstream& s){
     s<<L"class="<<diagnostics::clean(get_class_name(e).c_str())
      <<L" name="<<diagnostics::clean(e.Name().c_str())
@@ -61,18 +61,18 @@ void DumpElement(FrameworkElement const& e,unsigned depth,unsigned& budget){
             DumpElement(child,depth+1,budget);
     }
 }
-void DumpWeather(FrameworkElement const& button,std::wstring_view stage) noexcept {
+void DumpTaskbar(FrameworkElement const& host,std::wstring_view stage) noexcept {
     try{
-        TreeLine(std::wstring(L"=== weather snapshot ")+std::wstring(stage)+L" ===");
+        TreeLine(std::wstring(L"=== taskbar snapshot ")+std::wstring(stage)+L" ===");
         unsigned budget=512;
-        DumpElement(button,0,budget);
+        DumpElement(host,0,budget);
         if(!budget)TreeLine(L"snapshot truncated at 512 elements");
-        auto parent=Media::VisualTreeHelper::GetParent(button);
+        auto parent=Media::VisualTreeHelper::GetParent(host);
         for(unsigned depth=0;parent&&depth<64;++depth){
             if(auto e=parent.try_as<FrameworkElement>()){
                 std::wostringstream s;s<<L"ancestor "<<depth<<L" ";Describe(e,s);TreeLine(s.str());
             }
             parent=Media::VisualTreeHelper::GetParent(parent);
         }
-    }catch(...){LogException(L"DumpWeather");}
+    }catch(...){LogException(L"DumpTaskbar");}
 }

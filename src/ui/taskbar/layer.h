@@ -18,7 +18,7 @@ struct TaskbarState {
     const wchar_t* status=L"idle";
     using Clock=Band::Clock;
     Clock::time_point localEpoch{};
-    std::optional<weather_ipc::Display> content;
+    std::optional<taskbar_ipc::Display> content;
     TaskbarState()=default;
     TaskbarState(TaskbarState const&)=delete;
     TaskbarState& operator=(TaskbarState const&)=delete;
@@ -32,14 +32,14 @@ struct TaskbarState {
         hide();screens.clear();layer.detach();hwnd=nullptr;space={};pending.clear();
         samples=0;content.reset();localEpoch={};
     }
-    bool render(Grid const& host,Surface const& view,weather_ipc::Display value,double,
+    bool render(Grid const& host,Surface const& view,taskbar_ipc::Display value,double,
                 Clock::time_point epoch={}) {
         if (value.empty()) {clear();status=L"no text";return false;}
         if (view.map) {
             if (hwnd && hwnd!=view.map->hwnd) clear();
             hwnd=view.map->hwnd;
         }
-        if (value.mode==weather_ipc::Mode::nativeText) value.mode=weather_ipc::Mode::normal;
+        if (value.mode==taskbar_ipc::Mode::nativeText) value.mode=taskbar_ipc::Mode::normal;
         if (!content || *content!=value) {content=value;localEpoch=Clock::now();}
         if (epoch==Clock::time_point{}) epoch=localEpoch;
         space={};

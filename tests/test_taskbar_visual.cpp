@@ -9,10 +9,10 @@ using namespace winrt::Windows::UI::Xaml::Controls;
 struct Fixture {
     HWND window{};
     Hosting::DesktopWindowXamlSource island;
-    Grid root,button,panel,weather,start;
+    Grid root,button,panel,widget,start;
     TextBlock title,message;
-    explicit Fixture(bool withWeather=true) {
-        window=CreateWindowExW(0,L"STATIC",L"Weather_Start XAML layout test",WS_POPUP,0,0,400,80,
+    explicit Fixture(bool withWidget=true) {
+        window=CreateWindowExW(0,L"STATIC",L"MosaicTaskbar XAML layout test",WS_POPUP,0,0,400,80,
                               nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
         winrt::check_bool(window!=nullptr);
         auto native=island.as<IDesktopWindowXamlSourceNative>();
@@ -26,15 +26,15 @@ struct Fixture {
         start.HorizontalAlignment(HorizontalAlignment::Right);
         panel.Name(L"ExperienceToggleButtonRootPanel"); panel.Width(136);
         panel.HorizontalAlignment(HorizontalAlignment::Left);
-        weather.Name(L"AugmentedEntryPointContentGrid"); weather.Width(136); weather.Height(40);
-        weather.HorizontalAlignment(HorizontalAlignment::Left);
+        widget.Name(L"AugmentedEntryPointContentGrid"); widget.Width(136); widget.Height(40);
+        widget.HorizontalAlignment(HorizontalAlignment::Left);
         StackPanel stack;
         title.Text(L"23°C"); title.FontSize(14); title.Foreground(Media::SolidColorBrush({255,255,255,255}));
         message.Text(L"Sunny"); message.FontSize(11); message.Foreground(Media::SolidColorBrush({255,160,160,160}));
         stack.Children().Append(title); stack.Children().Append(message);
-        weather.Children().Append(stack);
-        panel.Children().Append(weather); button.Children().Append(panel);
-        if (withWeather) {
+        widget.Children().Append(stack);
+        panel.Children().Append(widget); button.Children().Append(panel);
+        if (withWidget) {
             root.Children().Append(button); root.Children().Append(start);
         }
         island.Content(root);
@@ -53,7 +53,7 @@ int testCompositionTrack() {
     }
     taskbar::TaskbarState a,b;
     const auto epoch=Clock::now()-std::chrono::seconds(2);
-    weather_ipc::Display value{weather_ipc::Mode::normal,std::wstring(60,L'W'),L"Info"};
+    taskbar_ipc::Display value{taskbar_ipc::Mode::normal,std::wstring(60,L'W'),L"Info"};
     auto paint=[&](Fixture& f,taskbar::TaskbarState& state,double x) {
         f.layoutAt(320);
         auto view=taskbar::measure(f.root);
@@ -80,7 +80,7 @@ int testCompositionTrack() {
         track.origin()!=epoch) return 264;
     a.clear();
     if (!paint(right,b,0) || track.logical().Offset().x!=0 || track.origin()!=epoch) return 265;
-    value={weather_ipc::Mode::mosaic,L"深圳跨屏点阵长文字滚动测试",L""};
+    value={taskbar_ipc::Mode::mosaic,L"深圳跨屏点阵长文字滚动测试",L""};
     if (!paint(right,b,0) || !b.screens[0]->dotTrack().scrolling()) return 266;
     auto dot=b.screens[0]->dotIdentity();
     right.start.Width(210);
@@ -100,10 +100,10 @@ int testCompositionMixedTrack() {
     band.publish(&a,{-1280,0},{horizontal});
     auto plan=band.publish(&b,{0,0},{vertical});
     const auto& s=plan.local.front();
-    if (!screen.draw(s,plan,{weather_ipc::Mode::normal,L"ABCDEFGHIJKLMNO",L"状态"},false,epoch) ||
+    if (!screen.draw(s,plan,{taskbar_ipc::Mode::normal,L"ABCDEFGHIJKLMNO",L"状态"},false,epoch) ||
         screen.titleTrack().logical().Offset().y!=-84 ||
         screen.titleTrack().element().Size().y!=88 || !screen.titleTrack().scrolling()) return 271;
-    if (!screen.draw(s,plan,{weather_ipc::Mode::mosaic,L"混合屏幕跨屏点阵",L""},false,epoch) ||
+    if (!screen.draw(s,plan,{taskbar_ipc::Mode::mosaic,L"混合屏幕跨屏点阵",L""},false,epoch) ||
         screen.dotTrack().logical().Offset().y!=-88 || !screen.dotTrack().scrolling() ||
         screen.dotTrack().origin()!=epoch) return 272;
     host.hide();screen.hide();
@@ -132,7 +132,7 @@ int testCompositionEmoji() {
     Fixture f(false);
     f.start.Width(200);f.root.Children().Append(f.start);f.layoutAt(320);
     taskbar::TaskbarState state;
-    weather_ipc::Display value{weather_ipc::Mode::normal,L"😄",L""};
+    taskbar_ipc::Display value{taskbar_ipc::Mode::normal,L"😄",L""};
     auto step=[&]{return state.render(f.root,taskbar::measure(f.root),value,0.1);};
     for(int i=0;i<5;++i) step();
     if (!step() || state.screens.size()!=1) return 322;
@@ -144,12 +144,12 @@ int testCompositionEmoji() {
     auto copy=screen.titleTrack().duplicate().as<comp::ShapeVisual>();
     if (copy.Shapes().Size()!=data->plan.layers.size()+1) return 324;
     auto first=copy.Shapes().GetAt(1).as<comp::CompositionSpriteShape>();
-    value.mode=weather_ipc::Mode::mosaic;
+    value.mode=taskbar_ipc::Mode::mosaic;
     if (!step() || screen.titleTrack().element().Opacity()!=0 ||
         screen.messageTrack().element().Opacity()!=0 || screen.dotTrack().element().Opacity()!=1 ||
         !screen.dotIdentity()) return 325;
     auto dots=screen.dotIdentity();
-    value.mode=weather_ipc::Mode::normal;
+    value.mode=taskbar_ipc::Mode::normal;
     if (!step() || screen.titleData()!=data || screen.dotIdentity()!=dots ||
         screen.dotTrack().element().Opacity()!=0 || screen.titleTrack().element().Opacity()!=1) return 326;
     if (screen.titleTrack().duplicate().as<comp::ShapeVisual>().Shapes().GetAt(1)!=first) return 327;
@@ -329,9 +329,9 @@ int testTaskbarLifecycle(bool dots) {
         !initial.native.structure || !initial.native.ready()) return 281;
     TaskbarState state;
     const auto epoch=Band::Clock::now()-std::chrono::seconds(1);
-    const auto value=dots?weather_ipc::Display{weather_ipc::Mode::mosaic,
+    const auto value=dots?taskbar_ipc::Display{taskbar_ipc::Mode::mosaic,
         L"任务栏完全独立显示跨屏点阵滚动测试长文字无需开始按钮",L""}:
-        weather_ipc::Display{weather_ipc::Mode::normal,
+        taskbar_ipc::Display{taskbar_ipc::Mode::normal,
         L"Normal without StartButton, independent taskbar host and long desktop track",L"OK"};
     auto step=[&] {f.layoutAt(320);return state.render(host,measure(host),value,0.1,epoch);};
     for (int i=0;i<5;++i) step();
@@ -394,7 +394,7 @@ int testTaskbarOccupancy() {
     const auto native=measure(f.root);
     const auto before=watcher::bounds(f.start,f.root);
     TaskbarState state;
-    weather_ipc::Display value{weather_ipc::Mode::normal,L"Title",L"Info"};
+    taskbar_ipc::Display value{taskbar_ipc::Mode::normal,L"Title",L"Info"};
     auto step=[&]{f.layoutAt(320);return state.render(f.root,measure(f.root),value,0.1);};
     for (int i=0;i<5;++i) step();
     if (!step() || state.space.available!=std::vector<Interval>{{0,100},{200,280}} ||
@@ -436,7 +436,7 @@ int testTaskbarVertical() {
     arrange();
     TaskbarState state;
     const auto epoch=Band::Clock::now()-std::chrono::seconds(2);
-    weather_ipc::Display value{weather_ipc::Mode::normal,L"ABCDEFGHIJKLMNOPQRSTUVWXYZ",L"深圳"};
+    taskbar_ipc::Display value{taskbar_ipc::Mode::normal,L"ABCDEFGHIJKLMNOPQRSTUVWXYZ",L"深圳"};
     auto step=[&]{arrange();return state.render(f.root,measure(f.root),value,0.1,epoch);};
     for(int i=0;i<5;++i) step();
     if (!step() || !state.vertical || state.plan.local.size()!=2 ||
@@ -444,7 +444,7 @@ int testTaskbarVertical() {
         state.screens[1]->titleTrack().logical().Offset().y!=-120 ||
         !state.screens[0]->titleTrack().scrolling()) return 301;
     auto root=state.layer.element();
-    value={weather_ipc::Mode::mosaic,L"深圳天气晴朗点阵垂直滚动测试",L""};
+    value={taskbar_ipc::Mode::mosaic,L"深圳天气晴朗点阵垂直滚动测试",L""};
     if (!step() || state.layer.element()!=root || !state.screens[0]->dotTrack().scrolling()) return 302;
     const auto clip=state.screens[0]->dotTrack().element();
     if (clip.Size().x!=38 || clip.Offset().x!=5 || clip.Offset().y!=0 || clip.Size().y!=119 ||

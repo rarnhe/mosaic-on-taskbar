@@ -1,6 +1,6 @@
 #pragma once
 #include "../geometry/outline.h"
-#include "../../interface/text.h"
+#include "../../interface/transport.h"
 #include <memory>
 
 namespace taskbar_visual {
@@ -97,7 +97,7 @@ public:
         root.Opacity(0);title.clear();message.clear();root.Size({0,0});
     }
     bool configure(std::wstring_view t,std::wstring_view m,bool light,bool up,bool mixed=false) {
-        if (!weather_ipc::valid(t) || !weather_ipc::valid(m) || (t.empty() && m.empty())) {
+        if (!taskbar_ipc::valid(t) || !taskbar_ipc::valid(m) || (t.empty() && m.empty())) {
             clear();return false;
         }
         title.configure(t,true,light,up,mixed);message.configure(m,false,light,up,mixed);

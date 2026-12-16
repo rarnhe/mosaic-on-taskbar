@@ -1,5 +1,5 @@
 #pragma once
-#include "../shared/identity.h"
+#include "../bridge/identity.h"
 #include "intervals.h"
 #include <array>
 #include "../watcher/tree_read.h"
@@ -105,7 +105,7 @@ inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out
     const bool tray=trayFrame(type,name) || name==L"DateTimeIcon" || name==L"ClockButton" ||
         name==L"DateTimeButton" || name==L"NotificationCenterButton" ||
         (std::wstring_view(type).starts_with(L"SystemTray.") && !e.try_as<Panel>());
-    const bool widget=WeatherButton(type) || name==L"AugmentedEntryPointButton" || name==L"WidgetsButton";
+    const bool widget=WidgetButton(type) || name==L"AugmentedEntryPointButton" || name==L"WidgetsButton";
     const bool button=e.IsHitTestVisible() && e.try_as<Primitives::ButtonBase>();
     const bool task=watcher::taskIconIdentity(name,type,id);
     if (!start && !task && !tray && !widget && !button && name!=L"SearchBox" && name!=L"ShowDesktopButton")

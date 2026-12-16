@@ -5,16 +5,21 @@
 ## 目录
 
     src/
-      diagnostics/   日志、异步队列、XAML 控件树诊断
-      interface/     WM_COPYDATA 文本协议与 C++ 发送接口
+      diagnostics/   日志与异步队列
+      interface/     版本化 IPC、文字模型、精灵时间轴
       launcher/      启动与命令行发送
-      ui/            XAML 接入、观察、布局、文字
-      unload/        清理协议、生命周期与卸载入口
+      ui/
+        bridge/      Explorer 接入与原生宿主生命周期
+        watcher/     原生控件只读观察
+        taskbar/     空间计算与全局显示带
+        geometry/    Direct2D 几何接口
+        mosaic/      DirectWrite 点阵采样
+        composition/ 显示、裁剪、动画
     scripts/
       build_mingw.bat
       create_main.bat
       create_main.ps1
-      WeatherSecurityReport.ps1
+      TaskbarSecurityReport.ps1
     out/build/x64-mingw/    本地 GCC 编译输出（忽略）
     out/deps/cppwinrt/     可选本地编译期头文件（忽略）
 
@@ -28,7 +33,7 @@
 
 GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能没有 winrt/base.h。CI 使用 MSYS2 UCRT64 的 mingw-w64-ucrt-x86_64-cppwinrt，并提供 cppwinrt-headers artifact（编译期头文件）。在 PR 的成功 Actions 运行中下载该 artifact，解压到 out/deps/cppwinrt，确认文件 out/deps/cppwinrt/include/winrt/base.h 存在，再运行 build_mingw.bat。也可设置：
 
-    set WEATHER_CPPWINRT_INCLUDE=D:\cppwinrt\include
+    set TASKBAR_CPPWINRT_INCLUDE=D:\cppwinrt\include
 
 不必安装 MSYS2 或修改原 GCC 目录；如果独立 MinGW 缺少其他 Windows SDK 接口或导入库，仍需补齐兼容版本。CI 使用 MSYS2 GCC，不代表已测试所有 MinGW-Builds 发行包。无自动联网下载、无 MSVC 回退。
 
@@ -37,22 +42,22 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
     scripts\create_main.bat
     scripts\create_main.bat --check
 
-生成 UTF-8 main.cpp/main.h，展开 src 的本地依赖；三个入口通过 WEATHER_BUILD_LAUNCHER、WEATHER_BUILD_DLL、WEATHER_BUILD_UNLOAD 宏选择。文件不引用 src，不提交 Git。需要整合模式时显式设置 WEATHER_BUILD_MODULAR=OFF，例如在 MSVC 开发命令行：
+生成 UTF-8 main.cpp/main.h，展开 src 的本地依赖；两个入口通过 TASKBAR_BUILD_LAUNCHER、TASKBAR_BUILD_DLL 宏选择。文件不引用 src，不提交 Git。需要整合模式时显式设置 TASKBAR_BUILD_MODULAR=OFF，例如在 MSVC 开发命令行：
 
-    cmake -S . -B out/build/x64-release -A x64 -DWEATHER_BUILD_MODULAR=OFF -DBUILD_TESTING=ON
+    cmake -S . -B out/build/x64-release -A x64 -DTASKBAR_BUILD_MODULAR=OFF -DBUILD_TESTING=ON
     cmake --build out/build/x64-release --config Release
     ctest --test-dir out/build/x64-release -C Release --output-on-failure
 
-默认 CMake 使用 src。整合模式在生成文件缺失时明确报错，不隐式生成。若只需要编译三种产物，可设 BUILD_TESTING=OFF。
+默认 CMake 使用 src。整合模式在生成文件缺失时明确报错，不隐式生成。若只需要编译两种产物，可设 BUILD_TESTING=OFF。
 
 ## 3. 使用
 
-从 Weather_Start 的 49cb5bef 导入，保留三个构建产物的名称。请先卸载旧版显示层，避免两个版本同时绘制。新版使用独立的消息窗口类。关闭小组件后也可使用。
+新版只生成 MosaicTaskbar.exe 与 MosaicTaskbarBridge.dll。升级前保存工作并通过任务管理器手动重启 Windows 资源管理器；不提供卸载或自动重启工具。关闭小组件后也可使用。
 
 ~~~powershell
-.\Weather_Start.exe "深圳天气晴朗"
-.\Weather_Start.exe "CPU" "25%"
-.\Weather_Start.exe
+.\MosaicTaskbar.exe "深圳天气晴朗"
+.\MosaicTaskbar.exe "CPU" "25%"
+.\MosaicTaskbar.exe
 ~~~
 
 一个字段使用 Mosaic，两个字段使用 Normal，空内容清除。全局只保存一份内容，由各自原生任务栏宿主独立管理显示生命周期。消息接收成功不保证实际显示。Explorer 重启后需要重新发送。
@@ -70,14 +75,14 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 
 ## 实机验收
 
-如果 Explorer 已加载旧版 DLL，请先保存工作并重启一次 Windows 资源管理器，再从新版本所在目录执行测试。单独卸载显示层不会替换已固定在进程中的 DLL。
+如果 Explorer 已加载旧版 DLL，请先保存工作并重启一次 Windows 资源管理器，再从新版本所在目录执行测试。DLL 固定在 Explorer 进程中，只有该进程退出才释放映射；无参数清屏不是卸载。
 
 保持小组件关闭，依次运行以下命令，每条运行后等待布局稳定。第一条显示 Normal 双行文字，第二条切换到 Mosaic 点阵。无参数启动会清空显示。
 
 ~~~powershell
-.\Weather_Start.exe "CPU" "25%"
-.\Weather_Start.exe "任务栏点阵测试"
-Get-Content .\WeatherXaml.log -Tail 100 | Select-String "Taskbar|HRESULT"
+.\MosaicTaskbar.exe "CPU" "25%"
+.\MosaicTaskbar.exe "任务栏点阵测试"
+Get-Content .\Taskbar.log -Tail 100 | Select-String "Taskbar|HRESULT"
 ~~~
 
 日志中 `Taskbar primary` 表示主任务栏，`secondary` 表示副屏，`local` 表示尚未确定桌面位置。查看 `mode`、`status`、`origin`、`totalDip`、`range`、`offset` 和 `dotOffset` 核对每段的物理位置及逻辑偏移。`visible=1` 只表示显示层已完成放置，实际可见性需要目视确认。
@@ -87,22 +92,26 @@ Get-Content .\WeatherXaml.log -Tail 100 | Select-String "Taskbar|HRESULT"
 3. 双屏使用不同缩放比例，将副屏放在主屏左侧。确认短句只出现一次。发送长句后检查跨区接续，再改变主屏、拔插副屏、切换横竖方向，确认不需要重发内容。
 
 ~~~powershell
-.\Weather_Start.exe ("甲乙丙丁壹贰叁肆" * 20)
-.\Weather_Start.exe ("跨屏滚动测试 ABC 123 " * 26) "第二行"
+.\MosaicTaskbar.exe ("甲乙丙丁壹贰叁肆" * 20)
+.\MosaicTaskbar.exe ("跨屏滚动测试 ABC 123 " * 26) "第二行"
 ~~~
 
-4. 运行卸载工具，确认只清理自有 Composition Visual。重启 Explorer 后重新发送并检查恢复。
+4. 无参数清屏，确认只移除自有 Composition Visual、接收端继续工作。手动重启 Explorer 后重新发送并检查恢复。
 
-## 4. 产物、卸载与诊断
+## 4. 产物、接口与诊断
 
-本地编译在 out/build/x64-mingw 生成 Weather_Start.exe、WeatherXaml.dll、WeatherXamlUnload.exe。CI 通过后将模块化 GCC 产物及 SHA256 上传到 Actions artifact native-xaml-release，不再提交二进制或创建额外交付目录。
+本地编译在 out/build/x64-mingw 生成 MosaicTaskbar.exe 和 MosaicTaskbarBridge.dll。CI 成功后上传两者及 SHA256 到 native-taskbar-release。旧构建目录中的历史二进制不属于本次产物，建议首次升级使用干净构建目录。
 
-无参数运行 WeatherXamlUnload.exe 移除文字及观察者，关闭消息接收端；DLL 仍固定在 Explorer 中。显式 --restart-explorer 才会确认并尝试通过 Restart Manager 重启，不强制结束进程。只读诊断：
+- Taskbar.log：启动、接入、任务栏区域、模式及错误。
+- TaskbarTree.txt：新宿主注册时的有界只读原生控件树快照。
+- TaskbarSecurity.log：可选只读安全诊断报告。
 
-    powershell -File scripts\WeatherSecurityReport.ps1 -Hours 2
+    powershell -File scripts\TaskbarSecurityReport.ps1 -Hours 2
 
-日志记录在原路径，诊断不改变 Defender 设置。
+无参数运行启动程序只清屏；没有外部卸载消息、卸载 EXE 或自动重启 Explorer 功能。原生宿主卸载时依然释放自己的 Visual，最后一个 Diagnostics site 关闭时仅在内部结束观察者和消息接收端，不尝试 FreeLibrary 已固定的 DLL。
+
+接口文档见 [版本化消息与精灵时间轴](docs/interface.md)。旧版文字消息仍可接收；新版发送端统一使用带版本/类型/长度的封装。直接使用新版发送器前必须手动重启 Explorer 并使用新 DLL，旧接收端不会识别新版封装。Sprite 类型已保留且提供帧矩形、逐帧毫秒时长和循环计算；未实现渲染前拒绝 Sprite 消息，不引入图片解码、纹理或额外依赖。
 
 ## 5. 双轨验证
 
-GitHub Actions 分别测试 GCC 和 MSVC 的模块化及整合模式；模块化编译前后断言根目录生成文件不存在，整合模式检查重复生成确定性。测试覆盖文字协议、非法输入、卸载、原生占用区、跨屏布局、Composition 宿主和动画、几何与 COM 工厂。旧天气适配器专属测试已随废弃实现删除，等价生命周期与布局测试由 Composition 集成测试承担。失败也生成 test_report.md；全部成功才上传 CI 二进制 artifact。真实 Explorer 视觉测试仍需本地完成。
+GitHub Actions 分别测试 GCC 和 MSVC 的模块化及整合模式；模块化编译前后断言根目录生成文件不存在，整合模式检查重复生成确定性。测试覆盖文字协议、非法输入、内部 site 生命周期、协议版本和精灵时间轴、原生占用区、跨屏布局、Composition 宿主和动画、几何与 COM 工厂。旧天气适配器专属测试已随废弃实现删除，等价生命周期与布局测试由 Composition 集成测试承担。失败也生成 test_report.md；全部成功才上传 CI 二进制 artifact。真实 Explorer 视觉测试仍需本地完成。

@@ -8,8 +8,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (!$BinaryDirectory) { $BinaryDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'out/build/x64-mingw' }
-if (!$OutputPath) { $OutputPath = Join-Path $BinaryDirectory 'WeatherSecurity.log' }
-$names = @('Weather_Start.exe','WeatherXaml.dll','WeatherXamlUnload.exe')
+if (!$OutputPath) { $OutputPath = Join-Path $BinaryDirectory 'TaskbarSecurity.log' }
+$names = @('MosaicTaskbar.exe','MosaicTaskbarBridge.dll')
 $lines = [System.Collections.Generic.List[string]]::new()
 function Add-Line([string]$Text) { $lines.Add($Text) }
 function Add-Section([string]$Title, [scriptblock]$Read) {
@@ -46,7 +46,7 @@ function Get-BinaryReport([string]$Directory) {
 }
 function Get-ProjectMatches($Records) {
     # Only show events mentioning this product. Do not dump unrelated threats.
-    $pattern = '(?i)Weather_Start\.exe|WeatherXaml\.dll|WeatherXamlUnload\.exe'
+    $pattern = '(?i)MosaicTaskbar\.exe|MosaicTaskbarBridge\.dll'
     foreach ($record in $Records) {
         $fields = @($record.Message, $record.ProcessName) + @($record.Resources)
         if ($fields -match $pattern) { $record }
@@ -60,7 +60,7 @@ function Read-Events([string]$Channel,[int[]]$Ids,[datetime]$Start) {
         throw
     }
 }
-function Get-XamlRecords([string[]]$Records,[datetime]$Start) {
+function Get-TaskbarRecords([string[]]$Records,[datetime]$Start) {
     foreach ($line in $Records) {
         if ($line -match '^(\d{4})-(\d{1,2})-(\d{1,2})T(\d{1,2}):(\d{1,2}):(\d{1,2})\.(\d{1,3})Z ') {
             try {
@@ -71,13 +71,13 @@ function Get-XamlRecords([string[]]$Records,[datetime]$Start) {
     }
 }
 if ($SelfTest) {
-    $sample = @([pscustomobject]@{Message='Detected WeatherXaml.dll'},[pscustomobject]@{Message='Other application'})
+    $sample = @([pscustomobject]@{Message='Detected MosaicTaskbarBridge.dll'},[pscustomobject]@{Message='Other application'})
     if (@(Get-ProjectMatches $sample).Count -ne 1) { throw 'Project filter test failed' }
-    $resource = [pscustomobject]@{Resources=@('file:_C:\other.exe','file:_C:\test\WeatherXaml.dll');ProcessName='explorer.exe'}
+    $resource = [pscustomobject]@{Resources=@('file:_C:\other.exe','file:_C:\test\MosaicTaskbarBridge.dll');ProcessName='explorer.exe'}
     if (@(Get-ProjectMatches @($resource)).Count -ne 1) { throw 'Resource match failed' }
     $sampleLog = @('2026-11-25T18:1:11.449Z pid=18832 Launcher: Explorer PID=7640','2026-11-25T17:15:41.348Z old')
     $cutoff = [datetime]::new(2026,11,25,18,0,0,[DateTimeKind]::Utc)
-    if (@(Get-XamlRecords $sampleLog $cutoff).Count -ne 1) { throw 'Time filter failed' }
+    if (@(Get-TaskbarRecords $sampleLog $cutoff).Count -ne 1) { throw 'Time filter failed' }
     $temp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
     try {
         New-Item -ItemType Directory -Path $temp | Out-Null
@@ -90,7 +90,7 @@ if ($SelfTest) {
 }
 $start = if ($Since -eq [datetime]::MinValue) { (Get-Date).AddHours(-$Hours) } else { $Since }
 if ($start -gt (Get-Date)) { throw 'Since must not be in the future.' }
-Add-Line 'Weather_Start security diagnostic report (read-only)'
+Add-Line 'MosaicTaskbar security diagnostic report (read-only)'
 Add-Line ("Generated UTC: " + [DateTime]::UtcNow.ToString('o'))
 Add-Line ("Event window start UTC: " + $start.ToUniversalTime().ToString('o'))
 Add-Line 'No protection settings, exclusions or threat actions are changed.'
@@ -134,12 +134,12 @@ Add-Section 'Recent product-related AppLocker events' {
     "Total events in selected categories: $($events.Count)"
     Get-ProjectMatches ($events | Select-Object TimeCreated,Id,Message) | Format-List
 }
-Add-Section 'Recent XAML initialization and error milestones (UTC in source)' {
-    $path = Join-Path $BinaryDirectory 'WeatherXaml.log'
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { 'XAML log missing.' }
+Add-Section 'Recent bridge initialization and error milestones (UTC in source)' {
+    $path = Join-Path $BinaryDirectory 'Taskbar.log'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { 'Taskbar log missing.' }
     else {
-        Get-XamlRecords @(Get-Content -LiteralPath $path -Tail 20000) $start |
-            Where-Object { $_ -match 'Launcher:|VisualDiagConnection\d+|DllGetClassObject|SetSite|AdviseVisualTreeChange|TextBlock appended|exception|P1 layout attempt=|Weather (waiting|measuring|layout stable|peer|template|button unloaded|UI cleanup)' } |
+        Get-TaskbarRecords @(Get-Content -LiteralPath $path -Tail 20000) $start |
+            Where-Object { $_ -match 'Launcher:|VisualDiagConnection\d+|DllGetClassObject|SetSite|AdviseVisualTreeChange|exception|Taskbar (discovery|target|primary|secondary|local|anchor|layout|UI cleanup)' } |
             Select-Object -Last 100
     }
 }

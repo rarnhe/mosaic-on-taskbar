@@ -1,6 +1,6 @@
 #include "../../diagnostics/async_log.h"
 #include "../taskbar/layer.h"
-#include "../../unload/cleanup_runtime.h"
+#include "runtime.h"
 // XAML DLL entry points are exported by CMake for both compilers.
 #include <algorithm>
 
@@ -19,7 +19,7 @@ using namespace winrt;
 using namespace Windows::UI::Xaml;
 using namespace Windows::UI::Xaml::Controls;
 namespace {
-#include "../../diagnostics/xaml_logging.inc"
+#include "../../diagnostics/logging.inc"
 #include "taskbar_watch.inc"
 #include "observer.inc"
 #include "tap.inc"

@@ -1,4 +1,4 @@
-name: Native XAML dual-source validation
+name: Native taskbar dual-source validation
 on:
   pull_request:
     branches: [main]
@@ -47,7 +47,7 @@ jobs:
       - name: Configure and compile modular sources
         id: modular_build
         run: |
-          cmake -S . -B out/build/x64-modular -A x64 -DBUILD_TESTING=ON -DWEATHER_BUILD_MODULAR=ON
+          cmake -S . -B out/build/x64-modular -A x64 -DBUILD_TESTING=ON -DTASKBAR_BUILD_MODULAR=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build out/build/x64-modular --config Release
           exit $LASTEXITCODE
@@ -73,7 +73,7 @@ jobs:
         run: |
           $bin = (Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'ucrt64/bin').Replace('\','/')
           $env:PATH = "$bin;$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;" + (Split-Path (Get-Command cmake.exe).Source)
-          cmake -S . -B out/build/x64-mingw-root -G 'MinGW Makefiles' "-DCMAKE_CXX_COMPILER:FILEPATH=$bin/g++.exe" "-DCMAKE_MAKE_PROGRAM:FILEPATH=$bin/mingw32-make.exe" "-DCMAKE_RC_COMPILER:FILEPATH=$bin/windres.exe" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DWEATHER_BUILD_MODULAR=OFF
+          cmake -S . -B out/build/x64-mingw-root -G 'MinGW Makefiles' "-DCMAKE_CXX_COMPILER:FILEPATH=$bin/g++.exe" "-DCMAKE_MAKE_PROGRAM:FILEPATH=$bin/mingw32-make.exe" "-DCMAKE_RC_COMPILER:FILEPATH=$bin/windres.exe" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DTASKBAR_BUILD_MODULAR=OFF
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build out/build/x64-mingw-root --parallel 2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -82,7 +82,7 @@ jobs:
       - name: Configure and compile all targets
         id: build
         run: |
-          cmake -S . -B out/build/x64-release -A x64 -DBUILD_TESTING=ON -DWEATHER_BUILD_MODULAR=OFF
+          cmake -S . -B out/build/x64-release -A x64 -DBUILD_TESTING=ON -DTASKBAR_BUILD_MODULAR=OFF
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build out/build/x64-release --config Release
           exit $LASTEXITCODE
@@ -93,14 +93,14 @@ jobs:
           exit $LASTEXITCODE
       - name: Security diagnostic self-test
         id: security
-        run: ./scripts/WeatherSecurityReport.ps1 -SelfTest
+        run: ./scripts/TaskbarSecurityReport.ps1 -SelfTest
       - name: Verify build artifacts
         id: copy
         run: |
           if (Test-Path out/build/build_mingw) { throw 'Legacy delivery directory must not exist' }
           cmake "-DDELIVERY_DIR=$PWD/out/build/x64-mingw" -P tests/hash_delivery.cmake
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($name in @('Weather_Start.exe','WeatherXaml.dll','WeatherXamlUnload.exe')) {
+          foreach ($name in @('MosaicTaskbar.exe','MosaicTaskbarBridge.dll')) {
             $actual = (Get-FileHash "out/build/x64-mingw/$name").Hash
             $expected = ((Get-Content "out/build/x64-mingw/$name.sha256") -split '\s+')[0]
             if ($actual -ne $expected) { throw "Build hash mismatch: $name" }
@@ -108,23 +108,22 @@ jobs:
       - name: Report
         if: always()
         run: |
-          @('# Weather_Start — modular and generated test report','', 'Generated sources: ${{ steps.generate.outcome }}','MSVC root build: ${{ steps.build.outcome }}','MSVC root CTest: ${{ steps.test.outcome }}','MSVC modular build: ${{ steps.modular_build.outcome }}','MSVC modular CTest: ${{ steps.modular_test.outcome }}','MinGW GCC root build and CTest: ${{ steps.gcc_root.outcome }}','MinGW GCC modular build and CTest: ${{ steps.gcc_modular.outcome }}','Security diagnostic self-test: ${{ steps.security.outcome }}','Build artifact integrity: ${{ steps.copy.outcome }}','Source: ${{ github.event.pull_request.head.sha }}','Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}','Live Explorer visual test: not performed') | Set-Content test_report.md
+          @('# MosaicTaskbar — modular and generated test report','', 'Generated sources: ${{ steps.generate.outcome }}','MSVC root build: ${{ steps.build.outcome }}','MSVC root CTest: ${{ steps.test.outcome }}','MSVC modular build: ${{ steps.modular_build.outcome }}','MSVC modular CTest: ${{ steps.modular_test.outcome }}','MinGW GCC root build and CTest: ${{ steps.gcc_root.outcome }}','MinGW GCC modular build and CTest: ${{ steps.gcc_modular.outcome }}','Security diagnostic self-test: ${{ steps.security.outcome }}','Build artifact integrity: ${{ steps.copy.outcome }}','Source: ${{ github.event.pull_request.head.sha }}','Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}','Live Explorer visual test: not performed') | Set-Content test_report.md
           Get-Content test_report.md >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: native-xaml-report
+          name: native-taskbar-report
           path: test_report.md
       - uses: actions/upload-artifact@v5
         if: success()
         with:
-          name: native-xaml-release
+          name: native-taskbar-release
           path: |
-            out/build/x64-mingw/Weather_Start.exe
-            out/build/x64-mingw/WeatherXaml.dll
-            out/build/x64-mingw/WeatherXamlUnload.exe
+            out/build/x64-mingw/MosaicTaskbar.exe
+            out/build/x64-mingw/MosaicTaskbarBridge.dll
             out/build/x64-mingw/*.sha256
-            scripts/WeatherSecurityReport.ps1
+            scripts/TaskbarSecurityReport.ps1
             test_report.md
       - name: Publish report only
         if: always() && github.event.pull_request.head.repo.full_name == github.repository

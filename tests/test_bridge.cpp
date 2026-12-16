@@ -1,7 +1,7 @@
 #include "../src/diagnostics/async_log.h"
 #include "../src/ui/watcher/layout_policy.h"
-#include "../src/ui/shared/identity.h"
-#include "../src/interface/text.h"
+#include "../src/ui/bridge/identity.h"
+#include "../src/interface/transport.h"
 #include <limits>
 #include <fstream>
 #include <iterator>
@@ -22,13 +22,13 @@ int wmain(int argc,wchar_t** argv){
         }
         return next==queue.capacity ? 0 : 14;
     }
-    if(argc!=2 || !WeatherButton(L"Taskbar.AugmentedEntryPointButton") ||
-       WeatherButton(L"Taskbar.TaskListButton") || std::wstring_view(Greeting)!=L"你好。")return 1;
+    if(argc!=2 || !WidgetButton(L"Taskbar.AugmentedEntryPointButton") ||
+       WidgetButton(L"Taskbar.TaskListButton"))return 1;
     if(!layout::validSize(30,20)||layout::validSize(0,20)||
        layout::validSize(std::numeric_limits<double>::infinity(),20)||
        !layout::inside(60,0,30,20,100,40)||layout::inside(90,0,30,20,100,40))return 11;
     auto dir=std::filesystem::path(argv[1]).parent_path();
-    const auto logPath=dir/L"WeatherXaml.log";
+    const auto logPath=dir/L"Taskbar.log";
     const auto start=std::filesystem::exists(logPath) ? std::filesystem::file_size(logPath) : 0;
     auto dll=LoadLibraryW(argv[1]);if(!dll)return 2;
     using Get=HRESULT(WINAPI*)(REFCLSID,REFIID,void**);

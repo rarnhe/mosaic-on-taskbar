@@ -1,7 +1,7 @@
 struct Watcher:implements<Watcher,IVisualTreeServiceCallback,non_agile>{
     com_ptr<IXamlDiagnostics> diag;
-    std::weak_ptr<cleanup::Runtime> owner;
-    Watcher(com_ptr<IXamlDiagnostics> d,std::shared_ptr<cleanup::Runtime> const& runtime)
+    std::weak_ptr<bridge::Runtime> owner;
+    Watcher(com_ptr<IXamlDiagnostics> d,std::shared_ptr<bridge::Runtime> const& runtime)
         :diag(std::move(d)),owner(runtime){}
     HRESULT STDMETHODCALLTYPE OnVisualTreeChange(ParentChildRelation relation,VisualElement e,VisualMutationType mutation) noexcept override{
         auto runtime=owner.lock();
@@ -35,7 +35,6 @@ struct Watcher:implements<Watcher,IVisualTreeServiceCallback,non_agile>{
     }
 };
 struct Binding {
-    apartment_context home;
     std::mutex mutex;
     com_ptr<IUnknown> site;
     com_ptr<IVisualTreeService> service;
@@ -52,14 +51,10 @@ struct Binding {
         advised=false; watcher=nullptr; service=nullptr; site=nullptr;
         return S_OK;
     }
-    static Windows::Foundation::IAsyncAction closeOnOwner(std::shared_ptr<Binding> binding) {
-        co_await binding->home;
-        check_hresult(binding->detach());
-    }
 };
 struct Tap:implements<Tap,IObjectWithSite,non_agile>{
     std::shared_ptr<Binding> binding;
-    std::shared_ptr<cleanup::Runtime> runtime;
+    std::shared_ptr<bridge::Runtime> runtime;
     HRESULT release(bool closeWhenEmpty) {
         if (!binding) return S_OK;
         auto hr=binding->detach();
@@ -82,9 +77,8 @@ struct Tap:implements<Tap,IObjectWithSite,non_agile>{
                 reinterpret_cast<LPCWSTR>(&QueueTaskbar),&pinned));
             {
                 std::lock_guard lock(binding->mutex);
-                runtime=cleanup::Runtime::subscribe(reinterpret_cast<uintptr_t>(binding.get()),
-                    [b=binding] { return Binding::closeOnOwner(b); });
-                Log(L"Weather_Start message receiver ready");
+                runtime=bridge::Runtime::subscribe(reinterpret_cast<uintptr_t>(binding.get()));
+                Log(L"MosaicTaskbar message receiver ready");
                 binding->watcher=make_self<Watcher>(d,runtime);
                 auto result=binding->service->AdviseVisualTreeChange(binding->watcher.get());
                 LogHr(L"AdviseVisualTreeChange",result);

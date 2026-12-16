@@ -13,3 +13,10 @@ foreach(path IN LISTS sources)
     message(FATAL_ERROR "Legacy XAML renderer or lifecycle gate: ${path}")
   endif()
 endforeach()
+
+# Retired source directories must never return.
+foreach(dir "ui/shared" "ui/xaml" "unload")
+  if(EXISTS "${ROOT}/${dir}")
+    message(FATAL_ERROR "Retired source directory: ${dir}")
+  endif()
+endforeach()

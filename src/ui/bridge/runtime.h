@@ -1,6 +1,7 @@
 #pragma once
-#include "cleanup_request.h"
-// ===== cleanup_runtime =====
+#include "../../interface/transport.h"
+// Native site lifecycle; not an external unload command.
+#include <set>
 #include <winrt/Windows.Foundation.h>
 #include <atomic>
 #include <cstdint>
@@ -12,13 +13,14 @@
 #include <optional>
 #include <thread>
 
-namespace cleanup {
+namespace bridge {
+using taskbar_ipc::windowClass;
 // One receiver for all subscriptions to this DLL. Its MTA worker can wait for
 // individual XAML apartments without blocking any of their message pumps.
 class Runtime : public std::enable_shared_from_this<Runtime> {
 public:
     using Action=std::function<winrt::Windows::Foundation::IAsyncAction()>;
-    static std::shared_ptr<Runtime> subscribe(uintptr_t key, Action disconnect) {
+    static std::shared_ptr<Runtime> subscribe(uintptr_t key) {
         std::lock_guard lock(mutex);
         auto active=current.lock();
         if (!active || active->retired) {
@@ -27,13 +29,13 @@ public:
             current=active;
         }
         if (active->closing) throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY));
-        active->sites.emplace(key,Registration{std::move(disconnect),{}});
+        active->sites.insert(key);
         return active;
     }
     bool stopping() const { return closing.load(); }
     std::wstring displayText() const { return text.snapshot(); }
-    weather_ipc::Frame frame() const { return text.frame(); }
-    weather_ipc::Display display() const { return text.display(); }
+    taskbar_ipc::Frame frame() const { return text.frame(); }
+    taskbar_ipc::Display display() const { return text.display(); }
     bool trackUi(uintptr_t dispatcher, std::weak_ptr<void> owner, Action clear) {
         std::lock_guard lock(mutex);
         if (closing) return false;
@@ -44,7 +46,7 @@ public:
         std::lock_guard lock(mutex);
         sites.erase(key);
         if (sites.empty() && closeWhenEmpty && !closing.exchange(true))
-            PostMessageW(window,removeMessage,0,0);
+            PostThreadMessageW(GetWindowThreadProcessId(window,nullptr),siteEnded,0,0);
     }
 private:
     struct Registration {
@@ -56,8 +58,10 @@ private:
     inline static std::mutex classMutex;
     inline static std::mutex mutex;
     inline static std::weak_ptr<Runtime> current;
-    Actions sites,dispatchers;
-    weather_ipc::TextState text;
+    static constexpr UINT siteEnded=WM_APP+49;
+    std::set<uintptr_t> sites;
+    Actions dispatchers;
+    taskbar_ipc::TextState text;
     std::atomic_bool closing=false;
     bool retired=false;
     HWND window=nullptr;
@@ -74,17 +78,7 @@ private:
                     runtime->text.receive(reinterpret_cast<COPYDATASTRUCT const*>(l)) ? 1 : 0;
             } catch (...) { return 0; }
         }
-        if (msg==removeMessage && w==0 && l==0) {
-            auto runtime=reinterpret_cast<Runtime*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
-            try {
-                if (!runtime || !runtime->clean()) return 0;
-                // Retire the receiver before the sender can start the next session.
-                DestroyWindow(hwnd);
-                PostQuitMessage(0);
-                return 1;
-            } catch (...) { return 0; }
-        }
-        // End this worker only after the owned resources have been released.
+        // The receiver lives with its native site, not an external close command.
         if (msg==WM_CLOSE) return 0;
         return DefWindowProcW(hwnd,msg,w,l);
     }
@@ -110,7 +104,14 @@ private:
                 }
                 ready.set_value(hwnd);
                 MSG msg{};
-                while (GetMessageW(&msg,nullptr,0,0)>0) DispatchMessageW(&msg);
+                UINT_PTR retry=0;
+                while (GetMessageW(&msg,nullptr,0,0)>0) {
+                    if (!msg.hwnd && self->closing &&
+                        (msg.message==siteEnded || (retry && msg.message==WM_TIMER && msg.wParam==retry))) {
+                        if (self->clean()) {if (retry) KillTimer(nullptr,retry);break;}
+                        if (!retry) retry=SetTimer(nullptr,0,250,nullptr);
+                    } else DispatchMessageW(&msg);
+                }
             } catch (...) {
                 if (!hwnd) ready.set_exception(std::current_exception());
             }
@@ -137,7 +138,6 @@ private:
     }
     bool clean() {
         closing=true;
-        drain(sites);
         drain(dispatchers);
         std::lock_guard lock(mutex);
         if (!sites.empty() || !dispatchers.empty()) return false;

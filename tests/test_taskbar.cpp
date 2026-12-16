@@ -1,7 +1,7 @@
 #include "../src/ui/taskbar/band.h"
 #include "../src/ui/taskbar/intervals.h"
 #include "../src/ui/mosaic/sampling.h"
-#include "../src/ui/shared/motion.h"
+#include "../src/ui/composition/motion.h"
 #include <iostream>
 #include <limits>
 #include <string_view>

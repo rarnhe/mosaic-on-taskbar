@@ -1,6 +1,6 @@
 class TaskbarWatch : public std::enable_shared_from_this<TaskbarWatch> {
 public:
-    TaskbarWatch(FrameworkElement const& target,std::shared_ptr<cleanup::Runtime> const& owner)
+    TaskbarWatch(FrameworkElement const& target,std::shared_ptr<bridge::Runtime> const& owner)
         : anchor(make_weak(target)), runtime(owner) {}
     weak_ref<FrameworkElement> anchor;
 
@@ -51,7 +51,7 @@ public:
         }
     }
 private:
-    std::weak_ptr<cleanup::Runtime> runtime;
+    std::weak_ptr<bridge::Runtime> runtime;
     bool active() const {
         auto owner=runtime.lock();
         return owner && !owner->stopping();
@@ -100,7 +100,7 @@ private:
             <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
             <<L" start="<<bool(view.native.start)<<L" task="<<bool(view.native.task)
             <<L" occupied="<<state.space.occupied.size()<<L" gaps="<<state.space.available.size()
-            <<L" mode="<<(mode==weather_ipc::Mode::mosaic?L"mosaic":L"normal")
+            <<L" mode="<<(mode==taskbar_ipc::Mode::mosaic?L"mosaic":L"normal")
             <<L" visible="<<shown<<L" status="<<state.status;
         const auto origin=view.origin();
         line<<L" origin=("<<origin.first<<L","<<origin.second<<L")"
