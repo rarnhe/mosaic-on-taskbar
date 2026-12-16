@@ -13,3 +13,5 @@
 P1 实现：抽离共享 Raster 缓存，新增合并灯点的 D2D PathGeometry 与 Composition ShapeVisual。每个文字轨道使用一个形状；覆盖 100/125/150/200% 缩放、竖排、几何面积、跨工厂复制、缓存、挂载与清理。此阶段先在独立 Composition 宿主验收，P3 统一动画及 P4 切换生产链路之前保留旧路径。
 
 P2（矢量方案）：从 P1 0175ff2 重新实施，删除原像素绘制 P2 的全部提交。Normal 直接通过 IDWriteTextLayout::Draw / IDWriteFontFace::GetGlyphRunOutline 取得曲线，不使用 D3D11、Direct2D 绘图上下文、DrawingSurface、纹理或图形设备恢复。与 Mosaic 共用 geometry.h 的路径对象和 Composition 几何桥接（保留 P1 的 d2d1 系统库，仅用于路径几何，不负责绘制）。普通横排保留完整 DirectWrite shaping；竖排及混合方向在 DirectWrite 簇基础上合并常见组合音标、代理对、变体选择符、ZWJ、区域指示符等，非完整 UAX #29。颜色仅为轮廓填充，不保证彩色/位图 Emoji；小字号矢量轮廓不保留 ClearType hinting，真实 Explorer 清晰度待视觉验证。两行独立 ShapeVisual，重复副本共享几何与画刷。P2 在独立 Composition 宿主验证，P3/P4 才切换运行链路并清除旧 XAML 控件。
+
+P3：D2D 原生路径限定在 src/ui/geometry/，CTest 静态检查禁止生产源码引用图形设备、绘制上下文及 DrawingSurface。Composition Track 分离固定裁剪、显示带逻辑偏移与动画位移，统一使用内容 epoch，保留 24 DIP/s 文字滚动、100ms 点阵步进及混合 DPI/方向映射。CompositionState 初次挂载稳定后即时重裁剪，临时无间隙时保留缓存与时间相位；独立 XAML Island 验证跨屏、缩放及横竖恢复。P4 再切换生产 TaskbarWatch 和删除旧实现。

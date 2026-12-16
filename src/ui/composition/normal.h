@@ -1,5 +1,5 @@
 #pragma once
-#include "../normal/outline.h"
+#include "../geometry/outline.h"
 #include "../../interface/text.h"
 #include <memory>
 

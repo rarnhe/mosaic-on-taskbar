@@ -8,7 +8,7 @@
 
 namespace taskbar {
 // Physical desktop origin orders taskbars. All other coordinates below are
-// local to a clipped Canvas. Never pass XAML objects across apartments.
+// local to a clipped taskbar host. Never pass XAML objects across apartments.
 using Origin=std::pair<long,long>;
 struct Section {
     double along,cross,length,thickness,scale;

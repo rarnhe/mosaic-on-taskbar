@@ -1,5 +1,5 @@
 #pragma once
-#include "../composition/geometry.h"
+#include "path.h"
 #include <dwrite.h>
 #include <algorithm>
 #include <atomic>

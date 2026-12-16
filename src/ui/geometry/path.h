@@ -1,5 +1,6 @@
 #pragma once
-#include "host.h"
+#include <winrt/Windows.UI.Composition.h>
+#include <winrt/base.h>
 #include <d2d1.h>
 #include <winrt/Windows.Graphics.h>
 
@@ -24,6 +25,7 @@ __CRT_UUID_DECL(MosaicGeometryInterop,0x0657af73,0x53fd,0x47cf,0x84,0xff,0xc8,0x
 #endif
 
 namespace taskbar_visual {
+namespace comp=winrt::Windows::UI::Composition;
 // Geometry is immutable after Close. Use a multi-threaded D2D factory since
 // the composition consumer may request geometry on a different thread.
 inline winrt::com_ptr<ID2D1Factory> geometryFactory() {

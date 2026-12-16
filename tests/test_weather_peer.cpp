@@ -64,6 +64,71 @@ void dumpScreen(display::Screen const& screen,watcher::Region const& region) {
             <<L" bounds="<<b.x<<L","<<b.y<<L","<<b.width<<L","<<b.height<<L" opacity="<<e.Opacity()<<L"\n";
     }
 }
+int testCompositionTrack() {
+    using namespace taskbar_visual;
+    Fixture left(false),right(false);
+    for (auto* f:{&left,&right}) {
+        f->start.Width(200);f->root.Children().Append(f->start);f->layoutAt(320);
+    }
+    taskbar::CompositionState a,b;
+    const auto epoch=Clock::now()-std::chrono::seconds(2);
+    weather_ipc::Display value{weather_ipc::Mode::normal,std::wstring(60,L'W'),L"Info"};
+    auto paint=[&](Fixture& f,taskbar::CompositionState& state,double x) {
+        f.layoutAt(320);
+        auto view=taskbar::measure(f.root);
+        view.map=taskbar::Mapping{nullptr,{x,0,320,48},x,0,1,x==0};
+        return state.render(f.root,view,value,0.1,epoch);
+    };
+    for (int i=0;i<6;++i) {paint(right,b,0);paint(left,a,-320);}
+    if (!paint(right,b,0) || !paint(left,a,-320) || a.plan.length!=240 || b.plan.length!=240 ||
+        a.screens.size()!=1 || b.screens.size()!=1) return 260;
+    auto& track=b.screens[0]->titleTrack();
+    auto data=b.screens[0]->titleData();
+    auto viewport=track.element(),moving=track.animationTarget();
+    if (track.logical().Offset().x!=-120 || viewport.Size().x!=120 || !viewport.Clip() ||
+        !track.scrolling() || track.origin()!=epoch || right.root.Children().Size()!=1) return 261;
+    // Immediate reclip on task button growth; geometry and epoch survive.
+    right.start.Width(220);
+    if (!paint(right,b,0) || track.element()!=viewport || track.animationTarget()!=moving ||
+        track.element().Size().x!=100 || b.screens[0]->titleData()!=data || track.origin()!=epoch ||
+        b.layer.element().Opacity()!=1) return 262;
+    right.start.Width(320);
+    if (paint(right,b,0) || viewport.Opacity()!=0) return 263;
+    right.start.Width(200);
+    if (!paint(right,b,0) || viewport.Opacity()!=1 || b.screens[0]->titleData()!=data ||
+        track.origin()!=epoch) return 264;
+    a.clear();
+    if (!paint(right,b,0) || track.logical().Offset().x!=0 || track.origin()!=epoch) return 265;
+    value={weather_ipc::Mode::mosaic,L"深圳跨屏点阵长文字滚动测试",L""};
+    if (!paint(right,b,0) || !b.screens[0]->dotTrack().scrolling()) return 266;
+    auto dot=b.screens[0]->dotIdentity();
+    right.start.Width(210);
+    if (!paint(right,b,0) || b.screens[0]->dotIdentity()!=dot ||
+        b.screens[0]->dotTrack().origin()!=epoch) return 267;
+    b.clear();
+    return Preview::GetElementChildVisual(right.root) || right.root.Children().Size()!=1?268:0;
+}
+int testCompositionMixedTrack() {
+    using namespace taskbar_visual;
+    Fixture f(false);f.root.Children().Append(f.start);f.layoutAt(320);
+    Host host;if (!host.ensure(f.root)) return 270;
+    Screen screen(host.element());
+    taskbar::Band band;int a=0,b=0;
+    const taskbar::Section horizontal{0,0,84,48,1,false},vertical{0,0,88,48,1.5,true};
+    const auto epoch=Clock::now()-std::chrono::seconds(1);
+    band.publish(&a,{-1280,0},{horizontal});
+    auto plan=band.publish(&b,{0,0},{vertical});
+    const auto& s=plan.local.front();
+    if (!screen.draw(s,plan,{weather_ipc::Mode::normal,L"ABCDEFGHIJKLMNO",L"状态"},false,epoch) ||
+        screen.titleTrack().logical().Offset().y!=-84 ||
+        screen.titleTrack().element().Size().y!=88 || !screen.titleTrack().scrolling()) return 271;
+    if (!screen.draw(s,plan,{weather_ipc::Mode::mosaic,L"混合屏幕跨屏点阵",L""},false,epoch) ||
+        screen.dotTrack().logical().Offset().y!=-88 || !screen.dotTrack().scrolling() ||
+        screen.dotTrack().origin()!=epoch) return 272;
+    host.hide();screen.hide();
+    if (screen.dotTrack().element().Opacity()!=0) return 273;
+    return 0;
+}
 int testCompositionNormal() {
     using namespace taskbar_visual;
     auto o=outline::build(L"O",true,false,false);
@@ -1041,7 +1106,9 @@ int main(int argc,char** argv) {
     try {
         auto manager=Hosting::WindowsXamlManager::InitializeForCurrentThread();
         const std::string_view scenario=argc==2?argv[1]:"collection";
-        const int result=scenario=="composition-normal"?testCompositionNormal():
+        const int result=scenario=="composition-track"?testCompositionTrack():
+                         scenario=="composition-mixed-track"?testCompositionMixedTrack():
+                         scenario=="composition-normal"?testCompositionNormal():
                          scenario=="composition-mosaic"?testCompositionMosaic():
                          scenario=="composition-host"?testCompositionHost():
                          scenario=="mixed-track"?testMixedTrack():
