@@ -15,3 +15,5 @@ P1 实现：抽离共享 Raster 缓存，新增合并灯点的 D2D PathGeometry 
 P2（矢量方案）：从 P1 0175ff2 重新实施，删除原像素绘制 P2 的全部提交。Normal 直接通过 IDWriteTextLayout::Draw / IDWriteFontFace::GetGlyphRunOutline 取得曲线，不使用 D3D11、Direct2D 绘图上下文、DrawingSurface、纹理或图形设备恢复。与 Mosaic 共用 geometry.h 的路径对象和 Composition 几何桥接（保留 P1 的 d2d1 系统库，仅用于路径几何，不负责绘制）。普通横排保留完整 DirectWrite shaping；竖排及混合方向在 DirectWrite 簇基础上合并常见组合音标、代理对、变体选择符、ZWJ、区域指示符等，非完整 UAX #29。颜色仅为轮廓填充，不保证彩色/位图 Emoji；小字号矢量轮廓不保留 ClearType hinting，真实 Explorer 清晰度待视觉验证。两行独立 ShapeVisual，重复副本共享几何与画刷。P2 在独立 Composition 宿主验证，P3/P4 才切换运行链路并清除旧 XAML 控件。
 
 P3：D2D 原生路径限定在 src/ui/geometry/，CTest 静态检查禁止生产源码引用图形设备、绘制上下文及 DrawingSurface。Composition Track 分离固定裁剪、显示带逻辑偏移与动画位移，统一使用内容 epoch，保留 24 DIP/s 文字滚动、100ms 点阵步进及混合 DPI/方向映射。CompositionState 初次挂载稳定后即时重裁剪，临时无间隙时保留缓存与时间相位；独立 XAML Island 验证跨屏、缩放及横竖恢复。P4 再切换生产 TaskbarWatch 和删除旧实现。
+
+P4：TaskbarState 使用 P3 Composition 渲染链路作为唯一生产路径，移除 Canvas、旧 Normal/Mosaic 渲染器、天气 peer/overlay、主屏 StartButton Session 和旧天气布局策略。TaskbarFrame/Repeater 的结构证据允许没有开始按钮及任务图标时安全挂载；按钮仍用于占用区减法及可选物理坐标定位。旧天气依附语义测试被移除，保留 IPC/卸载/COM 测试并增加真实 XAML Island 的无 Start 冷启动、晚到、全部按钮消失、完全遮挡恢复、宿主替换、纵向布局、原生占用、托盘投影、几何隔离和随机区间补集测试。实际 Explorer 点击穿透和多屏视觉仍需实机确认。

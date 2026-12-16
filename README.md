@@ -55,21 +55,18 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 .\Weather_Start.exe
 ~~~
 
-一个字段使用 Mosaic，两个字段使用 Normal，空内容清除。全局只保存一份内容，由主屏开始按钮控制显示。消息接收成功不保证实际显示。Explorer 重启后需要重新发送。
+一个字段使用 Mosaic，两个字段使用 Normal，空内容清除。全局只保存一份内容，由各自原生任务栏宿主独立管理显示生命周期。消息接收成功不保证实际显示。Explorer 重启后需要重新发送。
 
 ## 布局与限制
 
-主屏任务栏里的开始按钮控制这条显示带的生命周期。按钮暂时消失时隐藏显示，保留消息和滚动起始时间，重新发现后自动恢复。天气只作为可选的占用区域。开始按钮内部不插入文字，也不修改原生按钮的尺寸、样式或命中区域。
+每个任务栏 Grid 通过 ElementCompositionPreview 挂载独立 ContainerVisual。只在宿主 hand-in visual 空闲时挂载，绝不替换外部 Visual 或增加 XAML Children。开始按钮、应用、搜索、小组件、托盘仅作为实际占用区或可选定位参考，不控制显示生命周期。主屏开始按钮消失时，不影响其他任务栏。宿主卸载时释放本地 Visual；原有 IPC 内容及单调时钟起点保留。
 
-按虚拟桌面的显示器左边界升序排列，横坐标相同时按上边界排列，允许负坐标。任务栏从各自可用 Grid 范围中减去开始、搜索、任务图标、小组件、托盘和日期时间等实际占用的区间，再按物理像素向内取整。连续四次测量稳定后，所有可绘制区间依次接入同一条显示带。移除屏幕、重排图标、切换主屏或对齐方式都会触发重算。
+按虚拟桌面显示器左边界、上边界依次排列空闲区，允许负坐标。首次安全挂载需要连续四次稳定测量，之后应用开关、居中/左对齐切换或间隙尺寸变化直接更新裁剪和逻辑偏移，不再全屏隐藏等待稳定。若布局暂不可测或空闲区完全被占据，则隐藏并保留几何缓存，恢复时按原时间起点继续。
 
-每个 XAML 根只操作自己的不可点击 Canvas。它承载裁剪区域，避免内部文字改变原生 Grid 的布局。跨线程只交换坐标、长度和时间信息。内容从最左侧空闲区开始，跨过图标后继续，区间边缘可能截断同一个字。每行内容超过全局容量时才滚动。横向从右往左，竖向文字保持正立、自下向上。取消了 `--monitor` 和单屏消息协议。
-
-- Normal 用 TextBlock 排版，按 DIP 计算每段偏移。横竖任务栏同时存在时，使用 DirectWrite 字形簇和等长 18 DIP 单元，避免两种方向的文字周期不同。
-- Mosaic 保留 DirectWrite 采样、2×2 物理像素灯点和 1px 间距。每段只接纳完整灯点。不同点阵行数或横竖混排时，按各屏实际高度分别采样，使用等宽字格和同一字形进度。分段处按整列取整。
-- 同一消息共用单调时钟起点。Composition 从对应进度开始播放，不支持定位动画时使用同一时间基准计算位移。不同刷新率下可能存在帧间误差。
-
-单任务栏可使用本地坐标。多任务栏无法定位屏幕时，暂不加入未定位的区域，继续重试。若主屏无法确认，等待主屏开始按钮。独立托盘无法测到矩形时可能无法完整排除。Explorer 进程退出后需重新发送内容。
+- Normal：DirectWrite TextLayout → Glyph Outline → CompositionPathGeometry → ShapeVisual。保留双行、主题和 upright 竖排；混合方向使用 18 DIP 字格及常见组合字符分组。彩色 Emoji 和小字号 ClearType 不保证与原 TextBlock 完全相同。
+- Mosaic：DirectWrite Alpha → Columns → CompositionPathGeometry → ShapeVisual。保留 2×2 物理像素、1px 间隔及混合 DPI/方向映射。
+- Direct2D 仅在 src/ui/geometry 中创建和处理与设备无关的路径，不负责绘制；不使用 D3D11、DrawingSurface、纹理或绘图上下文。Composition 的固定裁剪、全局偏移和动画位移分别位于独立 Visual，横向向左，竖向向上。Normal 每秒 24 DIP、Mosaic 每 100ms 一列（混合字格保持同一进度），不支持动画定位时按同一 epoch 计算位移。
+- 单任务栏允许安全的本地坐标；多任务栏未定位时暂不加入显示带，不猜测物理位置。真实屏幕间同步可能有刷新率误差，Explorer 重启后仍需重新发送内容。
 
 ## 实机验收
 
@@ -94,7 +91,7 @@ Get-Content .\WeatherXaml.log -Tail 100 | Select-String "Taskbar|HRESULT"
 .\Weather_Start.exe ("跨屏滚动测试 ABC 123 " * 26) "第二行"
 ~~~
 
-4. 运行卸载工具，确认只清理自有控件。重启 Explorer 后重新发送并检查恢复。
+4. 运行卸载工具，确认只清理自有 Composition Visual。重启 Explorer 后重新发送并检查恢复。
 
 ## 4. 产物、卸载与诊断
 
@@ -108,4 +105,4 @@ Get-Content .\WeatherXaml.log -Tail 100 | Select-String "Taskbar|HRESULT"
 
 ## 5. 双轨验证
 
-GitHub Actions 分别测试 GCC 和 MSVC 的模块化及整合模式；模块化编译前后断言根目录生成文件不存在，整合模式检查重复生成确定性。测试覆盖文字协议、非法输入、卸载、XAML 布局和 COM 工厂。失败也生成 test_report.md；全部成功才上传 CI 二进制 artifact。真实 Explorer 视觉测试仍需本地完成。
+GitHub Actions 分别测试 GCC 和 MSVC 的模块化及整合模式；模块化编译前后断言根目录生成文件不存在，整合模式检查重复生成确定性。测试覆盖文字协议、非法输入、卸载、原生占用区、跨屏布局、Composition 宿主和动画、几何与 COM 工厂。旧天气适配器专属测试已随废弃实现删除，等价生命周期与布局测试由 Composition 集成测试承担。失败也生成 test_report.md；全部成功才上传 CI 二进制 artifact。真实 Explorer 视觉测试仍需本地完成。

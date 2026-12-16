@@ -34,7 +34,9 @@ public:
             visual.Opacity(0);
             return false;
         }
-        auto next=mosaic::rasterFor(text,rows,up,square);
+        auto next=raster;
+        if (!next || next->text!=text || next->rows!=rows || next->vertical!=up || next->square!=square)
+            next=mosaic::rasterFor(text,rows,up,square);
         if (next->data.empty()) {visual.Opacity(0);return false;}
         if (next!=raster || cachedScale!=scale || cachedVertical!=up) {
             auto geometry=dotGeometry(next->data,rows,scale,up);

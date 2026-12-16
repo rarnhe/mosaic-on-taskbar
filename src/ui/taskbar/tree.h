@@ -2,13 +2,12 @@
 #include "../shared/identity.h"
 #include "intervals.h"
 #include <array>
-#include "../watcher/gap_sensor.h"
+#include "../watcher/tree_read.h"
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
 
 namespace taskbar {
 using namespace winrt::Windows::UI::Xaml;
 using namespace winrt::Windows::UI::Xaml::Controls;
-inline constexpr wchar_t layerName[]=L"MosaicTaskbarOverlay";
 inline bool trayFrame(std::wstring_view type,std::wstring_view name) {
     return type==L"SystemTray.SystemTrayFrame" || type==L"SystemTray.SysTrayFrame" || name==L"SystemTrayFrame" ||
            name==L"SystemTrayFrameGrid" || name==L"TrayFrame";
@@ -47,7 +46,6 @@ inline void discover(DependencyObject const& node,ScanResult& result,unsigned de
     ++result.visited;
     if (auto e=node.try_as<FrameworkElement>()) {
         const auto name=e.Name();
-        if (name==layerName) return;
         const auto type=winrt::get_class_name(e);
         if (trayFrame(type,name)) {
             ++result.named;
@@ -82,8 +80,8 @@ struct Occupancy {
     std::vector<layout::Box> boxes;
     FrameworkElement start{nullptr},task{nullptr};
     unsigned budget=4096;
-    bool complete=true;
-    bool ready() const { return complete && (start || task); }
+    bool complete=true,structure=false;
+    bool ready() const { return complete && (structure || start || task); }
 };
 inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out,
                     unsigned depth=0,bool inRepeater=false) {
@@ -96,9 +94,10 @@ inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out
     const auto e=node.try_as<FrameworkElement>();
     if (!e) return descend();
     const auto name=e.Name();
-    if (name==layerName || e.Visibility()!=Visibility::Visible) return;
+    if (e.Visibility()!=Visibility::Visible) return;
     const auto type=winrt::get_class_name(e);
-    if (name==L"TaskbarFrameRepeater") inRepeater=true;
+    if (name==L"TaskbarFrameRepeater") {inRepeater=true;out.structure=true;}
+    if (frame(type,name)) out.structure=true;
     if (e==host || frame(type,name) || name==L"TaskbarFrameRepeater") return descend();
 
     const auto id=Automation::AutomationProperties::GetAutomationId(e);

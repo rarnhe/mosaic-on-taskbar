@@ -32,7 +32,7 @@ inline std::optional<layout::Box> projectedRect(FrameworkElement const& root) {
         if (result || depth>24 || !budget) return;
         --budget;
         if (auto e=node.try_as<FrameworkElement>()) {
-            if (e.Name()==layerName || e.Visibility()!=Visibility::Visible) return;
+            if (e.Visibility()!=Visibility::Visible) return;
             if (e!=root) if (auto screen=screenRect(e)) {
                 auto local=watcher::bounds(e,root);
                 if (std::abs(local.width*scale-screen->width)<=2 &&
@@ -176,14 +176,13 @@ inline Surface measure(Grid const& host) {
     if (!xr || !layout::positive(xr.RasterizationScale())) return view;
     const auto scale=xr.RasterizationScale();
     std::vector<Mapping> compatible;
-    view.map=locate(host,view.native.start?view.native.start:view.native.task,scale,compatible);
-    if (!view.map && view.native.start && view.native.task && view.native.task!=view.native.start)
+    // Locate the taskbar itself first. Any measurable native descendant is
+    // an optional coordinate anchor, never a lifetime or visibility gate.
+    view.map=locate(host,host,scale,compatible);
+    if (!view.map && view.native.task)
         view.map=locate(host,view.native.task,scale,compatible);
-    if (!view.map && FindWindowW(L"Shell_SecondaryTrayWnd",nullptr)) {
-        // Identical-sized displays can share a dispatcher. Don't guess from
-        // enumeration order. Project a measured descendant of this root.
-        view.map=locate(host,host,scale,compatible);
-    }
+    if (!view.map && view.native.start && view.native.start!=view.native.task)
+        view.map=locate(host,view.native.start,scale,compatible);
     constrain(view,compatible);
     return view;
 }

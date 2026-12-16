@@ -1,6 +1,4 @@
 #include "../../diagnostics/async_log.h"
-#include "../shared/display.h"
-#include "../shared/native_peer.h"
 #include "../taskbar/layer.h"
 #include "../../unload/cleanup_runtime.h"
 // XAML DLL entry points are exported by CMake for both compilers.

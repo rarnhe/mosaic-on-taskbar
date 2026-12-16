@@ -26,8 +26,7 @@ int wmain(int argc,wchar_t** argv){
        WeatherButton(L"Taskbar.TaskListButton") || std::wstring_view(Greeting)!=L"你好。")return 1;
     if(!layout::validSize(30,20)||layout::validSize(0,20)||
        layout::validSize(std::numeric_limits<double>::infinity(),20)||
-       !layout::inside(60,0,30,20,100,40)||layout::inside(90,0,30,20,100,40)||
-       !layout::weatherGrid(L"AugmentedEntryPointContentGrid")||layout::weatherGrid(L"OverflowRootGrid"))return 11;
+       !layout::inside(60,0,30,20,100,40)||layout::inside(90,0,30,20,100,40))return 11;
     auto dir=std::filesystem::path(argv[1]).parent_path();
     const auto logPath=dir/L"WeatherXaml.log";
     const auto start=std::filesystem::exists(logPath) ? std::filesystem::file_size(logPath) : 0;

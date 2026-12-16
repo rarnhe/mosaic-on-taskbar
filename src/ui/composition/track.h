@@ -70,7 +70,7 @@ public:
         if (first) moving.Children().InsertAtTop(first);
         if (second) moving.Children().InsertAtTop(second);
     }
-    void hide() {viewport.Opacity(0);}
+    void hide() {viewport.Opacity(0);if (active) stop();}
     bool draw(layout::Box box,bool up,double offset,double total,double contentLength,
               motion::Loop next,Clock::time_point origin) {
         if (!first || !second || !layout::validSize(box.width,box.height) ||
@@ -80,6 +80,9 @@ public:
         viewport.Size({width,height});
         prefix.Offset(alongOffset(-offset,up));
         const bool scroll=contentLength>total+1e-6 && next.distance>0 && next.seconds>0;
+        const float extent=static_cast<float>(scroll?next.distance+contentLength:contentLength);
+        prefix.Size({up?width:extent,up?extent:height});
+        moving.Size(prefix.Size());
         second.Opacity(scroll?1:0);
         second.Offset(alongOffset(next.distance,up));
         if (scroll) {
