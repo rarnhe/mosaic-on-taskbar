@@ -70,15 +70,23 @@ int testProtocol() {
     TextState state;
     COPYDATASTRUCT good{packetMessage,static_cast<DWORD>(bytes.size()),bytes.data()};
     if (!state.receive(&good) || state.display()!=normal) return 64;
-    auto routed=routedPacket(normal,{3,-1080,10});
-    COPYDATASTRUCT route{routedMessage,static_cast<DWORD>(routed.size()),routed.data()};
-    if (!state.receive(&route) || state.frame().target.region!=3 || state.frame().target.left!=-1080) return 81;
-    const auto epoch=state.frame().epoch;
-    --route.cbData;
-    if (state.receive(&route) || state.frame().epoch!=epoch) return 82;
+    std::vector<Display> items{normal,{},mosaic};
+    auto batch=encodeSlots(items);
+    COPYDATASTRUCT route{slotsMessage,static_cast<DWORD>(batch.size()),batch.data()};
+    if (!state.receive(&route) || state.frame()->slots!=items ||
+        !state.frame()->at(2).empty() || !state.frame()->at(4).empty()) return 81;
+    const auto epoch=state.frame()->epoch;
+    for (DWORD n=0;n<batch.size();++n) {
+        route.cbData=n;
+        if (state.receive(&route) || state.frame()->slots!=items || state.frame()->epoch!=epoch) return 82;
+    }
+    batch.push_back(0);
+    if (decodeSlots(batch)) return 84;
+    batch[0]=255;
+    if (decodeSlots(batch)) return 85;
     for (auto* bad:{&wrongVersion,&reserved,&unknown,&tooMany,&invalidUtf}) {
         COPYDATASTRUCT packet{packetMessage,static_cast<DWORD>(bad->size()),bad->data()};
-        if (state.receive(&packet) || state.display()!=normal || state.frame().epoch!=epoch) return 65;
+        if (state.receive(&packet) || state.display()!=normal || state.frame()->epoch!=epoch) return 65;
     }
     wchar_t legacyText[]=L"旧消息";
     COPYDATASTRUCT oldText{textMessage,sizeof(legacyText),legacyText};
@@ -153,8 +161,11 @@ int testText() {
     for (int count:{2,1,2}) {
         auto command=launcher_cli::parse(count,emojiArgs);
         if (launcher_cli::send(pid,command)!=SendResult::accepted ||
-            runtime->display()!=Display{count==2?Mode::normal:Mode::mosaic,L"😄",L""}) return 59;
+            runtime->display()!=Display{Mode::mosaic,L"😄",L""} || runtime->frame()->slots.size()!=size_t(count)) return 59;
     }
+    const wchar_t* args[]={L"今日·天气",L"",L"晴朗"};
+    auto batch=launcher_cli::parse(3,args);
+    if (launcher_cli::send(pid,batch)!=SendResult::accepted || runtime->frame()->slots!=batch.slots) return 86;
     Display upper{Mode::normal,L"标题",L""}, lower{Mode::normal,L"",L"消息"};
     if (sendDisplay(pid,upper)!=SendResult::accepted || runtime->display()!=upper ||
         sendDisplay(pid,lower)!=SendResult::accepted || runtime->display()!=lower ||
@@ -180,10 +191,10 @@ int testText() {
     const auto snapshot=runtime->frame();
     auto sprite=encodePacket(upper);sprite[2]=static_cast<uint8_t>(PacketKind::sprite);
     COPYDATASTRUCT unsupported{packetMessage,static_cast<DWORD>(sprite.size()),sprite.data()};
-    if (sendPayload(pid,unsupported)!=SendResult::rejected || runtime->frame().content!=upper ||
-        runtime->frame().epoch!=snapshot.epoch) return 76;
-    if (snapshot.content!=upper || snapshot.epoch==std::chrono::steady_clock::time_point{} ||
-        sendDisplay(pid,upper)!=SendResult::accepted || runtime->frame().request!=snapshot.request+1) return 56;
+    if (sendPayload(pid,unsupported)!=SendResult::rejected || runtime->frame()->at(1)!=upper ||
+        runtime->frame()->epoch!=snapshot->epoch) return 76;
+    if (snapshot->at(1)!=upper || snapshot->epoch==std::chrono::steady_clock::time_point{} ||
+        sendDisplay(pid,upper)!=SendResult::accepted || runtime->frame()->request!=snapshot->request+1) return 56;
     wchar_t obsolete[]={2,2,L'x',0,0};
     COPYDATASTRUCT scoped{0x57535433,sizeof(obsolete),obsolete};
     if (sendPayload(pid,scoped)!=SendResult::rejected || runtime->display()!=upper) return 55;
@@ -201,25 +212,20 @@ int testArguments() {
     if (parseList({L"--monitor",L"2",L"text"}).action!=Action::usage ||
         parseList({L"--monitor",L"1"}).action!=Action::usage ||
         parseList({L"--monitor",L"0",L"text"}).action!=Action::usage) return 57;
-    auto one=parseList({L"你好 Windows"}),two=parseList({L"CPU 25% Memory 8.2GB",L"正常"});
-    if (one.action!=Action::display || one.value!=Display{Mode::mosaic,L"你好 Windows",L""} ||
-        two.action!=Action::display || two.value!=Display{Mode::normal,L"CPU 25% Memory 8.2GB",L"正常"}) return 41;
-    auto upper=parseList({L"CPU",L""}),lower=parseList({L"",L"正常"}),blank=parseList({L""}),both=parseList({L"",L""});
-    if (upper.action!=Action::display || upper.value!=Display{Mode::normal,L"CPU",L""} ||
-        lower.action!=Action::display || lower.value!=Display{Mode::normal,L"",L"正常"} ||
-        blank.action!=Action::startup || blank.value!=Display{} ||
-        both.action!=Action::startup || both.value!=Display{} ||
-        parseList({}).value!=Display{} || !Display{}.empty()) return 42;
-    const auto emojiDots=parseList({L"😄"});
-    const auto emojiText=parseList({L"😄",L""});
-    if (emojiDots.action!=Action::display || emojiDots.value!=Display{Mode::mosaic,L"😄",L""} ||
-        emojiText.action!=Action::display || emojiText.value!=Display{Mode::normal,L"😄",L""}) return 58;
-    for (auto option:{L"--text",L"--normal",L"--mosaic",L"--unknown-option",L"--self-test"})
+    const Display today{Mode::mosaic,L"今日天气",L""},sun{Mode::mosaic,L"晴朗",L""};
+    auto single=parseList({L"今日天气·晴朗"});
+    auto pair=parseList({L"今日天气",L"晴朗"});
+    auto mixed=parseList({L"今日·天气",L"",L"晴朗",L"😄"});
+    if (single.action!=Action::display ||
+        single.slots!=std::vector<Display>{{Mode::normal,L"今日天气",L"晴朗"}} ||
+        pair.slots!=std::vector<Display>{today,sun} ||
+        mixed.slots!=std::vector<Display>{{Mode::normal,L"今日",L"天气"},{},sun,{Mode::mosaic,L"😄",L""}}) return 41;
+    if (parseList({L"",L"晴朗"}).slots!=std::vector<Display>{{},sun} ||
+        parseList({L"·下·行",L"标题·"}).slots!=std::vector<Display>{{Mode::normal,L"",L"下·行"},{Mode::normal,L"标题",L""}} ||
+        parseList({L""}).action!=Action::startup || parseList({L"",L""}).action!=Action::startup) return 42;
+    for (auto option:{L"--text",L"--normal",L"--mosaic",L"--unknown-option",L"--self-test",L"--region"})
         if (parseList({option,L"x"}).action!=Action::usage) return 43;
-    if (parseList({L"--region",L"3",L"hello"}).target.region!=3 ||
-        parseList({L"--region",L"1",L"title",L"body"}).value.mode!=Mode::normal ||
-        parseList({L"--region",L"0",L"hello"}).action!=Action::usage) return 83;
-    if (parseList({L"a",L"b",L"c"}).action!=Action::usage ||
+    if (parseList({L"--region",L"3",L"hello"}).action!=Action::usage ||
         parseList({L"line\nbreak"}).action!=Action::invalid) return 44;
     std::wstring longText(maxUnits+1,L'x');
     if (parseList({longText.c_str()}).action!=Action::invalid ||

@@ -4,14 +4,14 @@
 
 namespace taskbar {
 // Only native taskbar layout is read. The hand-in visual owns all rendering.
-// Keep one local screen and its cached geometry across temporary occlusion.
+// Keep separate screens and cached geometry across temporary occlusion.
 struct TaskbarState {
     HWND hwnd{};
     taskbar_visual::Host layer;
-    std::unique_ptr<taskbar_visual::Screen> screen;
+    std::array<std::unique_ptr<taskbar_visual::Screen>,2> screens;
     Space space;
     std::vector<Section> pending;
-    Choice choice{};
+    unsigned first=0,visibleMask=0;
     unsigned samples=0;
     bool vertical=false;
     const wchar_t* status=L"idle";
@@ -22,10 +22,11 @@ struct TaskbarState {
     ~TaskbarState() noexcept {try {clear();} catch (...) {}}
     void hide() {
         layer.hide();
-        if (screen) screen->hide();
+        visibleMask=0;
+        for (auto& screen:screens) if (screen) screen->hide();
     }
     void clear() {
-        regions.remove(this);choice={};hide();screen.reset();layer.detach();hwnd=nullptr;space={};pending.clear();
+        first=0;hide();screens={};layer.detach();hwnd=nullptr;space={};pending.clear();
         samples=0;
     }
     bool prepare(Grid const& host,Surface const& view,bool centered) {
@@ -45,7 +46,7 @@ struct TaskbarState {
         auto previous=layer.element();
         if (!layer.ensure(host)) return wait(L"another overlay present");
         if (previous!=layer.element()) {
-            screen.reset();samples=0;pending.clear();
+            screens={};samples=0;pending.clear();
         }
         auto clipped=watcher::finishRegion(host,view.client);
         if (!clipped) return wait(L"host clipped");
@@ -53,7 +54,7 @@ struct TaskbarState {
         vertical=view.client.height>view.client.width;
         space=subtract(box,view.native.boxes,vertical);
         std::vector<Section> areas;
-        for (auto gap:slotsFor(space,layout::flow(box,vertical),view.native.group,vertical,centered)) {
+        for (auto gap:slotsFor(space,layout::flow(box,vertical),view.native.group,vertical,centered,view.native.startBox)) {
             areas.push_back({});
             if (gap.length()<=0) continue;
             auto selected=layout::flow(box,vertical);
@@ -70,36 +71,33 @@ struct TaskbarState {
         pending=std::move(areas);
         return true;
     }
-    bool paint(Grid const& host,Section const& area,taskbar_ipc::Display const& value,
-               Clock::time_point epoch,unsigned seed) {
-        auto root=layer.element();
-        if (!screen) screen=std::make_unique<taskbar_visual::Screen>(root);
-        const bool shown=screen->draw(area,value,host.ActualTheme()==ElementTheme::Light,epoch,seed);
-        root.Opacity(shown?1:0);
-        status=shown?L"region displayed":L"waiting for drawable region";
-        return shown;
-    }
     bool render(Grid const& host,Surface const& view,taskbar_ipc::Frame const& frame,bool centered) {
-        const bool ready=prepare(host,view,centered);
-        const auto& value=frame.content;
-        std::vector<bool> usable(centered?2:1,false);
-        if (ready) for (size_t i=0;i<pending.size();++i) {
-            auto const& a=pending[i];
-            usable[i]=value.mode==taskbar_ipc::Mode::mosaic?a.columns()>0:a.length>=1;
+        if (!prepare(host,view,centered)) return false;
+        first=0;
+        if (view.map) first=firstRegion(view.map->index,centered);
+        else if (view.barCount<=1) first=1;
+        if (!first) {
+            hide();status=L"waiting for physical taskbar identity";return false;
         }
-        const auto& target=frame.target;
-        const auto seed=mosaic::mix(static_cast<unsigned>(frame.epoch.time_since_epoch().count()) ^
-                                    static_cast<unsigned>(frame.request));
-        Route route{frame.request,{target.left,target.top},target.region,seed,
-                    Clock::now()-frame.epoch>=std::chrono::milliseconds(800),view.barCount};
-        choice=regions.publish(this,view.map?std::optional<Origin>{view.origin()}:std::nullopt,usable,route);
-        if (!ready) return false;
-        if (value.empty() || !choice.selected || !usable[choice.selected-choice.first]) {
-            hide();
-            status=value.empty()?L"idle":choice.selected?L"region occupied":L"region standby";
-            return false;
+        auto root=layer.element();
+        const bool light=host.ActualTheme()==ElementTheme::Light;
+        const auto seed=static_cast<unsigned>(frame.epoch.time_since_epoch().count()) ^
+                        static_cast<unsigned>(frame.request);
+        visibleMask=0;
+        for (unsigned i=0;i<screens.size();++i) {
+            auto& screen=screens[i];
+            const auto& value=frame.at(first+i);
+            if (i>=pending.size() || value.empty() || pending[i].length<=0) {
+                if (screen) screen->hide();
+                continue;
+            }
+            if (!screen) screen=std::make_unique<taskbar_visual::Screen>(root);
+            if (screen->draw(pending[i],value,light,frame.epoch,mosaic::mix(seed+first+i)))
+                visibleMask|=1u<<i;
         }
-        return paint(host,pending[choice.selected-choice.first],value,frame.epoch,seed);
+        root.Opacity(visibleMask?1:0);
+        status=visibleMask?L"regions displayed":L"no drawable content";
+        return visibleMask!=0;
     }
 };
 }

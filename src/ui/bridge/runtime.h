@@ -34,7 +34,7 @@ public:
     }
     bool stopping() const { return closing.load(); }
     std::wstring displayText() const { return text.snapshot(); }
-    taskbar_ipc::Frame frame() const { return text.frame(); }
+    std::shared_ptr<const taskbar_ipc::Frame> frame() const { return text.frame(); }
     taskbar_ipc::Display display() const { return text.display(); }
     bool trackUi(uintptr_t dispatcher, std::weak_ptr<void> owner, Action clear) {
         std::lock_guard lock(mutex);

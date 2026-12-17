@@ -90,21 +90,23 @@ private:
             L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
             L"TaskbarAl",RRF_RT_REG_DWORD,nullptr,&alignment,&bytes);
         const bool centered=result!=ERROR_SUCCESS || alignment!=0;
-        const auto mode=frame.content.mode;
-        const bool shown=state.render(host,view,frame,centered);
+        const bool shown=state.render(host,view,*frame,centered);
         std::wostringstream line;
         line<<L"Taskbar "<<(primary?L"primary":view.map?L"secondary":L"local")
             <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
             <<L" start="<<bool(view.native.start)<<L" task="<<bool(view.native.task)
             <<L" occupied="<<state.space.occupied.size()<<L" gaps="<<state.space.available.size()
-            <<L" mode="<<(mode==taskbar_ipc::Mode::mosaic?L"mosaic":L"normal")
             <<L" visible="<<shown<<L" status="<<state.status;
         const auto origin=view.origin();
         line<<L" origin=("<<origin.first<<L","<<origin.second<<L")"
-            <<L" firstRegion="<<state.choice.first<<L" selected="<<state.choice.selected
-            <<L" requested="<<frame.target.region<<L" request="<<frame.request;
-        for (auto const& area:state.pending)
-            line<<L" range="<<area.along<<L"+"<<area.length;
+            <<L" firstRegion="<<state.first<<L" taskbars="<<view.barCount<<L" request="<<frame->request;
+        for (unsigned i=0;i<state.pending.size() && state.first;++i) {
+            auto const& area=state.pending[i];
+            auto const& item=frame->at(state.first+i);
+            line<<L" region="<<state.first+i<<L" range="<<area.along<<L"+"<<area.length
+                <<L" mode="<<(item.empty()?L"empty":item.mode==taskbar_ipc::Mode::mosaic?L"mosaic":L"normal")
+                <<L" shown="<<((state.visibleMask>>i)&1);
+        }
         auto status=line.str();
         if (status!=lastStatus) {lastStatus=status;Log(status);}
     }

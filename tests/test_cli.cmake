@@ -12,16 +12,16 @@ foreach(binary IN ITEMS "${LAUNCHER}")
   endif()
 endforeach()
 
-# Retired display switches and excess arguments must never attach.
+# Retired display switches must never attach.
 foreach(mode IN ITEMS "--text" "--normal" "--mosaic")
   execute_process(COMMAND "${LAUNCHER}" "${mode}" "message" RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 5)
   if(NOT "${result}" STREQUAL "2" OR NOT err MATCHES "Usage:")
     message(FATAL_ERROR "Retired mode must be rejected: ${mode} ${result} ${out} ${err}")
   endif()
 endforeach()
-execute_process(COMMAND "${LAUNCHER}" "one" "two" "three" RESULT_VARIABLE result ERROR_VARIABLE err TIMEOUT 5)
+execute_process(COMMAND "${LAUNCHER}" "--region" "2" "message" RESULT_VARIABLE result ERROR_VARIABLE err TIMEOUT 5)
 if(NOT "${result}" STREQUAL "2" OR NOT err MATCHES "Usage:")
-  message(FATAL_ERROR "Expected excess arguments rejection: ${result} ${err}")
+  message(FATAL_ERROR "Expected retired region switch rejection: ${result} ${err}")
 endif()
 
 # Invalid display content must fail before attempting to attach to Explorer.

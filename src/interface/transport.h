@@ -1,82 +1,82 @@
 #pragma once
 #include "protocol.h"
 #include <mutex>
+#include <memory>
 #include <chrono>
 #include <utility>
 
 namespace taskbar_ipc {
-// Coordinates identify the monitor only. Layout never depends on them.
-struct Target {
-    uint32_t region=0; // 0 = automatic, otherwise a one-based logical slot
-    long left=0,top=0;
-};
-inline Target foregroundTarget() {
-    auto window=GetForegroundWindow();
-    auto monitor=window?MonitorFromWindow(window,MONITOR_DEFAULTTONULL):nullptr;
-    POINT cursor{};
-    if (!monitor && GetCursorPos(&cursor)) monitor=MonitorFromPoint(cursor,MONITOR_DEFAULTTONEAREST);
-    MONITORINFO info{};info.cbSize=sizeof(info);
-    if (monitor && GetMonitorInfoW(monitor,&info))
-        return {0,info.rcMonitor.left,info.rcMonitor.top};
-    return {};
-}
-// Routed envelope v1: three LE words followed by a complete versioned packet.
-inline constexpr ULONG_PTR routedMessage=0x3152544d; // MTR1
-inline std::vector<uint8_t> routedPacket(Display const& value,Target target) {
-    auto payload=encodePacket(value);
-    if (payload.empty() || value.empty()) return {};
+// MTS1: LE count followed by length-prefixed MTB2 packets. Clear is
+// positional here. Publish the entire snapshot only after validating it.
+inline constexpr ULONG_PTR slotsMessage=0x3153544d;
+inline constexpr size_t maxSlots=32768,maxBatchBytes=1024*1024;
+inline std::vector<uint8_t> encodeSlots(std::vector<Display> const& slots) {
+    if (slots.empty() || slots.size()>maxSlots) return {};
     std::vector<uint8_t> bytes;
-    put32(bytes,target.region);
-    put32(bytes,static_cast<uint32_t>(target.left));
-    put32(bytes,static_cast<uint32_t>(target.top));
-    bytes.insert(bytes.end(),payload.begin(),payload.end());
+    put32(bytes,static_cast<uint32_t>(slots.size()));
+    for (auto const& item:slots) {
+        auto packet=encodePacket(item);
+        if (packet.empty() || bytes.size()+4+packet.size()>maxBatchBytes) return {};
+        put32(bytes,static_cast<uint32_t>(packet.size()));
+        bytes.insert(bytes.end(),packet.begin(),packet.end());
+    }
     return bytes;
 }
+inline std::optional<std::vector<Display>> decodeSlots(std::span<const uint8_t> bytes) {
+    if (bytes.size()<4 || bytes.size()>maxBatchBytes) return {};
+    auto count=get32(bytes,0);
+    bytes=bytes.subspan(4);
+    if (!count || count>maxSlots || count>bytes.size()/(4+headerBytes)) return {};
+    std::vector<Display> result;
+    result.reserve(count);
+    while (count--) {
+        if (bytes.size()<4) return {};
+        auto length=get32(bytes,0);
+        bytes=bytes.subspan(4);
+        if (length>bytes.size()) return {};
+        auto item=decodePacket(bytes.first(length));
+        if (!item) return {};
+        result.push_back(std::move(*item));
+        bytes=bytes.subspan(length);
+    }
+    if (!bytes.empty()) return {};
+    return result;
+}
 struct Frame {
-    Display content;
+    std::vector<Display> slots;
     std::chrono::steady_clock::time_point epoch{};
-    Target target{};
     uint64_t request=0;
+    Display const& at(size_t number) const {
+        static const Display empty{};
+        return number && number<=slots.size()?slots[number-1]:empty;
+    }
 };
 class TextState {
     mutable std::mutex mutex;
-    Display value;
-    std::chrono::steady_clock::time_point epoch{};
-    Target target{};
-    uint64_t request=0;
+    std::shared_ptr<const Frame> current=std::make_shared<Frame>();
 public:
-    Frame frame() const {
+    std::shared_ptr<const Frame> frame() const {
         std::lock_guard lock(mutex);
-        return {value,epoch,target,request};
+        return current;
     }
-    std::wstring snapshot() const {
-        std::lock_guard lock(mutex);
-        return value.title;
-    }
-    Display display() const {
-        std::lock_guard lock(mutex);
-        return value;
-    }
+    std::wstring snapshot() const {return frame()->at(1).title;}
+    Display display() const {return frame()->at(1);}
     bool receive(COPYDATASTRUCT const* data) {
-        Target destination;
-        std::optional<Display> parsed;
-        if (data && data->dwData==routedMessage) {
-            if (!data->lpData || data->cbData<12) return false;
-            std::span<const uint8_t> bytes(static_cast<const uint8_t*>(data->lpData),data->cbData);
-            destination={get32(bytes,0),static_cast<int32_t>(get32(bytes,4)),static_cast<int32_t>(get32(bytes,8))};
-            parsed=decodePacket(bytes.subspan(12));
-            if (!parsed || parsed->empty()) return false;
+        if (!data || !data->lpData) return false;
+        auto next=std::make_shared<Frame>();
+        if (data->dwData==slotsMessage) {
+            auto items=decodeSlots({static_cast<const uint8_t*>(data->lpData),data->cbData});
+            if (!items) return false;
+            next->slots=std::move(*items);
         } else {
-            parsed=decode(data);
-            if (parsed && !parsed->empty()) destination=foregroundTarget();
+            auto item=decode(data);
+            if (!item) return false;
+            if (!item->empty()) next->slots.push_back(std::move(*item));
         }
-        if (!parsed) return false;
-        auto decoded=std::move(*parsed);
         std::lock_guard lock(mutex);
-        epoch=std::chrono::steady_clock::now();
-        target=destination;
-        ++request;
-        value=std::move(decoded);
+        next->epoch=std::chrono::steady_clock::now();
+        next->request=current->request+1;
+        current=std::move(next);
         return true;
     }
 };
@@ -127,10 +127,10 @@ inline SendResult sendPayload(DWORD ownerPid,COPYDATASTRUCT& data) {
     }
     return SendResult::absent;
 }
-inline SendResult sendRouted(DWORD ownerPid,Display const& value,Target target) {
-    auto payload=routedPacket(value,target);
+inline SendResult sendSlots(DWORD ownerPid,std::vector<Display> const& slots) {
+    auto payload=encodeSlots(slots);
     if (payload.empty()) return SendResult::rejected;
-    COPYDATASTRUCT data{routedMessage,static_cast<DWORD>(payload.size()),payload.data()};
+    COPYDATASTRUCT data{slotsMessage,static_cast<DWORD>(payload.size()),payload.data()};
     return sendPayload(ownerPid,data);
 }
 inline SendResult sendPacket(DWORD ownerPid,Display const& value) {

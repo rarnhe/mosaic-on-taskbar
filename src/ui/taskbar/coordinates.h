@@ -56,19 +56,17 @@ struct Mapping {
     layout::Box client{};
     double x=0,y=0,scale=1;
     bool primary=false;
+    unsigned index=0;
     layout::Box local(layout::Box rect) const {return fromScreen(rect,x,y,scale);}
 };
-// A clipped or differently scaled peer is not a reliable physical anchor.
-inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& item,double scale,
-                                     std::vector<Mapping>& compatible,unsigned& count) {
-    compatible.clear();count=0;
-    auto anchor=item==host?projectedRect(host):screenRect(item);
-    auto local=watcher::bounds(item,host);
-    if (anchor && (std::abs(anchor->width-local.width*scale)>2 ||
-                   std::abs(anchor->height-local.height*scale)>2)) anchor.reset();
-    std::optional<Mapping> match,sameThread;
-    unsigned threadMatches=0;
-    bool ambiguous=false;
+struct NativeBar {
+    Mapping map;
+    DWORD thread;
+};
+inline std::vector<NativeBar> nativeBars(double scale) {
+    std::vector<NativeBar> bars;
+    std::vector<layout::Box> monitors;
+    const auto primary=FindWindowW(L"Shell_TrayWnd",nullptr);
     for (auto cls:{L"Shell_TrayWnd",L"Shell_SecondaryTrayWnd"}) {
         HWND hwnd=nullptr;
         while ((hwnd=FindWindowExW(nullptr,hwnd,cls,nullptr))) {
@@ -77,26 +75,39 @@ inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& it
             RECT r{};POINT origin{};
             if (pid!=GetCurrentProcessId() || !IsWindowVisible(hwnd) ||
                 !GetClientRect(hwnd,&r) || !ClientToScreen(hwnd,&origin)) continue;
-            ++count;
             OffsetRect(&r,origin.x,origin.y);
             auto client=pixels(r);
-            Mapping m{hwnd,client,client.x,client.y,scale,hwnd==FindWindowW(L"Shell_TrayWnd",nullptr)};
-            const bool full=std::abs(client.width-host.ActualWidth()*scale)<=1 &&
-                            std::abs(client.height-host.ActualHeight()*scale)<=1;
-            if (full) compatible.push_back(m);
-            if (anchor) {
-                if (!layout::intersect(client,*anchor)) continue;
-                m.x=anchor->x-local.x*scale; m.y=anchor->y-local.y*scale;
-            } else {
-                // Use thread affinity only to break ties between equal-size bars.
-                if (!full) continue;
-                if (tid==GetCurrentThreadId()) {sameThread=m;++threadMatches;}
-            }
-            if (match) ambiguous=true;
-            match=m;
+            if (!layout::validSize(client.width,client.height)) continue;
+            MONITORINFO info{};info.cbSize=sizeof(info);
+            if (!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONULL),&info)) continue;
+            monitors.push_back(pixels(info.rcMonitor));
+            bars.push_back({{hwnd,client,client.x,client.y,scale,hwnd==primary},tid});
         }
     }
-    if (ambiguous) return threadMatches==1?sameThread:std::nullopt;
+    auto order=readingOrder(monitors);
+    for (unsigned i=0;i<order.size();++i) bars[order[i]].map.index=i;
+    return bars;
+}
+inline bool fullClient(Grid const& host,Mapping const& m) {
+    return std::abs(m.client.width-host.ActualWidth()*m.scale)<=1 &&
+           std::abs(m.client.height-host.ActualHeight()*m.scale)<=1;
+}
+// Prefer physical anchors. Dimensions alone cannot distinguish equal bars.
+inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& item,double scale,
+                                     std::vector<NativeBar> const& bars) {
+    auto anchor=item==host?projectedRect(host):screenRect(item);
+    if (!anchor) return {};
+    auto local=watcher::bounds(item,host);
+    if (std::abs(anchor->width-local.width*scale)>2 ||
+        std::abs(anchor->height-local.height*scale)>2) return {};
+    std::optional<Mapping> match;
+    for (auto const& bar:bars) {
+        auto m=bar.map;
+        if (!layout::intersect(m.client,*anchor)) continue;
+        if (match) return {};
+        m.x=anchor->x-local.x*scale;m.y=anchor->y-local.y*scale;
+        match=m;
+    }
     return match;
 }
 // Separate XAML dispatchers share physical rectangles only. Never dereference
@@ -179,14 +190,35 @@ inline Surface measure(Grid const& host) {
     auto xr=host.XamlRoot();
     if (!xr || !layout::positive(xr.RasterizationScale())) return view;
     const auto scale=xr.RasterizationScale();
+    const auto bars=nativeBars(scale);
+    view.barCount=static_cast<unsigned>(bars.size());
     std::vector<Mapping> compatible;
-    // Locate the taskbar itself first. Any measurable native descendant is
-    // an optional coordinate anchor, never a lifetime or visibility gate.
-    view.map=locate(host,host,scale,compatible,view.barCount);
-    if (!view.map && view.native.task)
-        view.map=locate(host,view.native.task,scale,compatible,view.barCount);
-    if (!view.map && view.native.start && view.native.start!=view.native.task)
-        view.map=locate(host,view.native.start,scale,compatible,view.barCount);
+    std::vector<Mapping> onThread;
+    for (auto const& bar:bars) {
+        if (fullClient(host,bar.map)) compatible.push_back(bar.map);
+        if (bar.thread==GetCurrentThreadId()) onThread.push_back(bar.map);
+    }
+    view.map=locate(host,host,scale,bars);
+    if (!view.map && view.native.start) view.map=locate(host,view.native.start,scale,bars);
+    if (!view.map && view.native.task) view.map=locate(host,view.native.task,scale,bars);
+    if (!view.map && compatible.size()==1) view.map=compatible.front();
+    if (!view.map && onThread.size()==1 && fullClient(host,onThread.front())) view.map=onThread.front();
+    // A partial taskbar Grid can still be inside a full-size XAML island.
+    if (!view.map) {
+        auto content=xr.Content().try_as<FrameworkElement>();
+        if (content) {
+            auto local=watcher::bounds(host,content);
+            std::vector<Mapping> islands;
+            for (auto const& bar:bars) {
+                auto m=bar.map;
+                if (std::abs(m.client.width-content.ActualWidth()*scale)>2 ||
+                    std::abs(m.client.height-content.ActualHeight()*scale)>2) continue;
+                m.x+=local.x*scale;m.y+=local.y*scale;
+                islands.push_back(m);
+            }
+            if (islands.size()==1) view.map=islands.front();
+        }
+    }
     constrain(view,compatible);
     return view;
 }

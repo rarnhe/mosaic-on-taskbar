@@ -37,36 +37,19 @@ int main(int argc, char** argv) {
         auto free=subtract(bar,{{0,0,30,48},buttons[0],buttons[1],{260,0,40,48}},false);
         if (slotsFor(free,bar,buttons,false,true)!=std::vector<Interval>{{30,90},{178,260}} ||
             slotsFor(free,bar,buttons,false,false)!=std::vector<Interval>{{178,260}}) return 94;
-        Registry group;
-        int a=0,b=0;
-        Origin left{-1080,-100},right{0,0};
-        // Reverse cold-start order, including a delayed second dispatcher.
-        Route pinned{1,right,1,0,false,2};
-        if (group.publish(&b,right,{false,false},pinned).selected ||
-            group.publish(&b,right,{true,true},pinned).selected ||
-            group.publish(&a,left,{false,false},pinned).selected ||
-            group.publish(&a,left,{true,true},pinned).selected!=1 ||
-            group.publish(&b,right,{true,true},pinned).selected) return 109;
-        group.remove(&a);
-        if (group.publish(&b,right,{true,true},pinned).selected ||
-            group.publish(&a,left,{true,true},pinned).selected!=1) return 110;
-        group.remove(&a);group.remove(&b);
-        Route route{1,right,0,1,false};
-        if (group.publish(&a,left,{true,true},route).selected) return 95;
-        if (group.publish(&b,right,{true,true},route).selected!=4) return 96;
-        if (group.publish(&b,right,{true,false},route).selected!=4) return 97;
-        group.remove(&a);
-        if (group.publish(&b,right,{true,true},route).selected!=2) return 98;
-        route={2,left,0,0,false};
-        if (group.publish(&a,left,{false,true},route).selected!=2) return 99;
-        route={3,left,3,0,false};
-        if (group.publish(&b,right,{true,true},route).selected!=3) return 106;
-        group.remove(&a);
-        if (group.publish(&b,right,{true,true},route).selected!=1) return 107;
-        group.remove(&b);
-        route={4,left,0,0,true};
-        if (group.publish(&a,std::nullopt,{true},route).selected!=1 ||
-            group.publish(&b,std::nullopt,{true},route).first!=2) return 108;
+        // Offsets, negative coordinates, mixed screen orientations and two rows.
+        std::vector<Box> monitors{{0,0,1920,1080},{-1080,1080,1080,1920},
+                                  {0,1080,1920,1080},{-1080,-840,1080,1920}};
+        auto order=readingOrder(monitors);
+        if (order!=std::vector<size_t>{3,0,1,2}) return 95;
+        std::reverse(monitors.begin(),monitors.end());
+        if (readingOrder(monitors)!=std::vector<size_t>{0,3,2,1}) return 96;
+        if (firstRegion(0,true)!=1 || firstRegion(1,true)!=3 || firstRegion(2,false)!=3) return 97;
+        // An auxiliary toggle before Start must not extend the central group.
+        buttons.push_back({0,0,30,48});
+        if (slotsFor(free,bar,buttons,false,true,buttons.front())!=std::vector<Interval>{{30,90},{178,260}}) return 98;
+        auto noWidgets=subtract(bar,{buttons[0],buttons[1]},false);
+        if (slotsFor(noWidgets,bar,buttons,false,true,buttons.front()).front()!=Interval{0,90}) return 99;
         return 0;
     }
     if (scenario=="free-space") {

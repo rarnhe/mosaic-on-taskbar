@@ -84,6 +84,7 @@ struct Occupancy {
     std::vector<layout::Box> group;
     std::vector<layout::Box> boxes;
     FrameworkElement start{nullptr},task{nullptr};
+    std::optional<layout::Box> startBox;
     unsigned budget=4096;
     bool complete=true,structure=false;
     bool ready() const { return complete && (structure || start || task); }
@@ -111,6 +112,8 @@ inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out
         name==L"DateTimeButton" || name==L"NotificationCenterButton" ||
         (std::wstring_view(type).starts_with(L"SystemTray.") && !e.try_as<Panel>());
     const bool widget=WidgetButton(type) || name==L"AugmentedEntryPointButton" || name==L"WidgetsButton";
+    // Policy-disabled Widgets can leave an inert placeholder in the tree.
+    if (widget && !e.IsHitTestVisible() && e.Opacity()==0) return;
     const bool button=e.IsHitTestVisible() && e.try_as<Primitives::ButtonBase>();
     const bool task=watcher::taskIconIdentity(name,type,id);
     if (!start && !task && !tray && !widget && !button && name!=L"SearchBox" && name!=L"ShowDesktopButton")
@@ -120,9 +123,10 @@ inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out
     if (!layout::validSize(b.width,b.height)) return descend();
     const bool full=host.ActualHeight()>host.ActualWidth() ?
         b.height>=host.ActualHeight()-0.5 : b.width>=host.ActualWidth()-0.5;
-    if (tray && full) return descend();
+    if ((tray || widget) && full) return descend();
+    if (!start && !tray && !widget && !e.IsHitTestVisible() && e.Opacity()==0) return;
     if (start || (!full && !widget && !tray && (task || (button && inRepeater) || name==L"SearchBox"))) out.group.push_back(b);
-    if (start) out.start=e;
+    if (start) {out.start=e;out.startBox=b;}
     else if (!widget && !tray && !full && !out.task && (task || (button && inRepeater))) out.task=e;
 
     // Look through generic buttons and toggles for nested Start/app controls.
