@@ -1,4 +1,4 @@
-#include "../src/ui/taskbar/match.h"
+#include "../src/ui/taskbar/lifecycle.h"
 #include "../src/ui/mosaic/endpoints.h"
 #include "../src/ui/taskbar/intervals.h"
 #include "../src/ui/mosaic/sampling.h"
@@ -10,6 +10,54 @@
 int main(int argc, char** argv) {
     using namespace layout;
     const std::string_view scenario=argc==2?argv[1]:"";
+    if (scenario=="hwnd-lifecycle") {
+        using namespace taskbar;
+        std::vector<Bar> bars{{1,10,{-3000,1872,1080,48},false,false,0,42},
+                              {2,20,{-1920,1032,1920,48},false,false,1,42},
+                              {3,30,{0,1032,1920,48},true,false,2,42}};
+        std::vector<unsigned> order{0,1,2};
+        do {
+            Lifecycle lifetime;
+            lifetime.refresh(bars);
+            std::vector<std::shared_ptr<int>> hosts;
+            std::vector<Evidence> evidence(3);
+            for (unsigned i=0;i<3;++i) {
+                hosts.push_back(std::make_shared<int>());
+                evidence[i].host={0,0,bars[i].client.width,48};
+                evidence[i].anchors.resize(i?7:3,{{0,0,20,20},{}});
+            }
+            auto observe=[&](unsigned i){return lifetime.bind(hosts[i],evidence[i],42);};
+            // Neither horizontal host has any unique evidence yet.
+            if (observe(1).identity.bar || observe(2).identity.bar) return 180;
+            evidence[2].window=3;
+            for (auto i:order) observe(i);
+            evidence[2].window=0;
+            for (auto i:order) {
+                auto a=observe(i);
+                if (a.count!=3 || !a.identity.bar || a.identity.bar->window!=i+1 ||
+                    firstRegion(a.identity.bar->index,true)!=1+2*i ||
+                    firstRegion(a.identity.bar->index,false)!=1+i) return 181;
+                if (i==1 && std::wstring_view(a.source)!=L"unique-remaining") return 182;
+            }
+            // Duplicate observer, template replacement, native removal and reordering.
+            if (lifetime.bind(std::make_shared<int>(),evidence[1],42).identity.bar) return 183;
+            hosts[1]=std::make_shared<int>();
+            auto rebound=observe(1);
+            if (!rebound.identity.bar || rebound.identity.bar->window!=2) return 184;
+            auto remaining=bars;
+            remaining.erase(remaining.begin()+1);
+            remaining.back().index=1;
+            lifetime.refresh(remaining);
+            if (observe(1).identity.bar) return 185;
+            auto c=observe(2);
+            if (c.count!=2 || !c.identity.bar || c.identity.bar->index!=1) return 186;
+            lifetime.refresh({});
+            if (observe(0).identity.bar || observe(2).count) return 187;
+            lifetime.refresh(bars);
+            if (observe(1).identity.bar || observe(2).identity.bar) return 188;
+        } while (std::next_permutation(order.begin(),order.end()));
+        return 0;
+    }
     if (scenario=="mixed") {
         using namespace taskbar;
         const Section low{0,0,84,48,1,false},high{0,0,88,48,1.5,true};

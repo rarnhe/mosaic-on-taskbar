@@ -1,6 +1,6 @@
 #pragma once
 #include "tree.h"
-#include "match.h"
+#include "native.h"
 #include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <windows.ui.xaml.hosting.desktopwindowxamlsource.h>
 #include "../../interface/transport.h"
@@ -50,9 +50,6 @@ inline std::optional<layout::Box> projectedRect(FrameworkElement const& root) {
     visit(visit,root,0);
     return result;
 }
-inline layout::Box pixels(RECT r) {
-    return {double(r.left),double(r.top),double(r.right-r.left),double(r.bottom-r.top)};
-}
 struct Mapping {
     HWND hwnd{};
     layout::Box client{};
@@ -63,7 +60,7 @@ struct Mapping {
 };
 // Diagnostics may expose the DesktopWindowXamlSource itself as a root.
 // Its native child is useful only when its top-level ancestor is a live
-// taskbar from this Explorer process (checked against nativeBars below).
+// taskbar from this Explorer process (checked against nativeBars).
 inline HWND islandWindow(winrt::Windows::Foundation::IInspectable const& source) noexcept {
     if (!source) return nullptr;
     auto native=source.try_as<IDesktopWindowXamlSourceNative>();
@@ -76,33 +73,6 @@ inline HWND taskbarAncestor(HWND child) {
     DWORD pid{};
     GetWindowThreadProcessId(child,&pid);
     return pid==GetCurrentProcessId()?GetAncestor(child,GA_ROOT):nullptr;
-}
-inline std::vector<Bar> nativeBars() {
-    std::vector<Bar> bars;
-    std::vector<layout::Box> monitors;
-    for (auto cls:{L"Shell_TrayWnd",L"Shell_SecondaryTrayWnd"}) {
-        const bool primary=std::wstring_view(cls)==L"Shell_TrayWnd";
-        HWND hwnd=nullptr;
-        while ((hwnd=FindWindowExW(nullptr,hwnd,cls,nullptr))) {
-            DWORD pid{};
-            const auto tid=GetWindowThreadProcessId(hwnd,&pid);
-            RECT r{};POINT origin{};
-            if (pid!=GetCurrentProcessId() || !IsWindowVisible(hwnd) ||
-                !GetClientRect(hwnd,&r) || !ClientToScreen(hwnd,&origin)) continue;
-            OffsetRect(&r,origin.x,origin.y);
-            auto client=pixels(r);
-            if (!layout::validSize(client.width,client.height)) continue;
-            auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONULL);
-            MONITORINFO info{};info.cbSize=sizeof(info);
-            if (!monitor || !GetMonitorInfoW(monitor,&info)) continue;
-            monitors.push_back(pixels(info.rcMonitor));
-            bars.push_back({reinterpret_cast<uintptr_t>(hwnd),reinterpret_cast<uintptr_t>(monitor),
-                            client,primary,tid==GetCurrentThreadId()});
-        }
-    }
-    auto order=readingOrder(monitors);
-    for (unsigned i=0;i<order.size();++i) bars[order[i]].index=i;
-    return bars;
 }
 // Separate XAML dispatchers share physical rectangles only. Never dereference
 // another dispatcher's XAML object. Drop observations after unload or timeout.
@@ -149,6 +119,7 @@ struct Surface {
     std::optional<Mapping> map;
     unsigned barCount=0,anchorCount=0;
     Match identity;
+    const wchar_t* source=L"none";
     bool precise=false;
     Origin origin() const {
         if (identity.bar) {
@@ -182,7 +153,8 @@ inline void constrain(Surface& view,std::vector<Mapping> const& compatible) {
     // Reserve all known tray areas while the local host awaits a screen anchor.
     for (auto const& m:compatible) addTray(m,view.native.boxes);
 }
-inline Surface measure(Grid const& host,HWND island=nullptr,std::optional<Bar> previous={}) {
+inline Surface measure(Grid const& host,HWND island=nullptr,Lifecycle* lifetime=nullptr,
+                       std::shared_ptr<int> const& token={}) {
     Surface view;
     if (!host || !watcher::visible(host) || !layout::validSize(host.ActualWidth(),host.ActualHeight()))
         return view;
@@ -191,9 +163,7 @@ inline Surface measure(Grid const& host,HWND island=nullptr,std::optional<Bar> p
     if (!view.native.ready()) return view;
     auto xr=host.XamlRoot();
     if (!xr || !layout::positive(xr.RasterizationScale())) return view;
-    const auto bars=nativeBars();
-    view.barCount=static_cast<unsigned>(bars.size());
-    if (bars.empty()) return view;
+    if (!lifetime || !token) return view;
     Evidence e;
     e.host=view.client;
     e.scale=xr.RasterizationScale();
@@ -216,16 +186,17 @@ inline Surface measure(Grid const& host,HWND island=nullptr,std::optional<Bar> p
             catch (winrt::hresult_error const&) {e.anchors.push_back({*rect,{}});}
         }
     };
-    view.identity=identify(bars,e,previous);
-    if (!view.identity.bar || view.identity.bar->window!=e.window ||
-        !preciseHost(*view.identity.bar,e)) {
+    {
         probe(host);
         probe(view.native.start);
         for (auto const& item:view.native.probes) probe(item);
         if (e.anchors.empty()) if (auto rect=projectedRect(host)) e.anchors.push_back({*rect,e.host});
         view.anchorCount=static_cast<unsigned>(e.anchors.size());
-        view.identity=identify(bars,e,previous);
     }
+    auto result=lifetime->bind(token,e,GetCurrentThreadId());
+    view.barCount=result.count;
+    view.identity=result.identity;
+    view.source=result.source;
     if (view.identity.bar) {
         const auto& b=*view.identity.bar;
         if (auto origin=preciseHost(b,e)) {

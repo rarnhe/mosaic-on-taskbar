@@ -1,5 +1,6 @@
 #pragma once
 #include "../../interface/transport.h"
+#include "../taskbar/native.h"
 // Native site lifecycle; not an external unload command.
 #include <set>
 #include <winrt/Windows.Foundation.h>
@@ -32,6 +33,7 @@ public:
         active->sites.insert(key);
         return active;
     }
+    taskbar::Lifecycle taskbars;
     bool stopping() const { return closing.load(); }
     std::wstring displayText() const { return text.snapshot(); }
     std::shared_ptr<const taskbar_ipc::Frame> frame() const { return text.frame(); }
@@ -82,6 +84,11 @@ private:
         if (msg==WM_CLOSE) return 0;
         return DefWindowProcW(hwnd,msg,w,l);
     }
+    void refreshTaskbars() noexcept {
+        // Keep the receiver and its last snapshot alive on allocation failure.
+        try { taskbars.refresh(taskbar::nativeBars()); }
+        catch (...) { OutputDebugStringW(L"MosaicTaskbar: native refresh failed\n"); }
+    }
     void start() {
         std::promise<HWND> ready;
         auto opened=ready.get_future();
@@ -102,10 +109,18 @@ private:
                     hwnd=CreateWindowExW(0,windowClass,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,module,self.get());
                     winrt::check_bool(hwnd!=nullptr);
                 }
+                // Native discovery is independent of the lifetime of any XAML tree.
+                const auto sweep=SetTimer(hwnd,1,200,nullptr);
+                winrt::check_bool(sweep!=0);
                 ready.set_value(hwnd);
+                self->refreshTaskbars();
                 MSG msg{};
                 UINT_PTR retry=0;
                 while (GetMessageW(&msg,nullptr,0,0)>0) {
+                    if (msg.hwnd==hwnd && msg.message==WM_TIMER && msg.wParam==sweep) {
+                        if (!self->closing) self->refreshTaskbars();
+                        continue;
+                    }
                     if (!msg.hwnd && self->closing &&
                         (msg.message==siteEnded || (retry && msg.message==WM_TIMER && msg.wParam==retry))) {
                         if (self->clean()) {if (retry) KillTimer(nullptr,retry);break;}
@@ -113,7 +128,7 @@ private:
                     } else DispatchMessageW(&msg);
                 }
             } catch (...) {
-                if (!hwnd) ready.set_exception(std::current_exception());
+                try { ready.set_exception(std::current_exception()); } catch (std::future_error const&) {}
             }
             {
                 std::lock_guard classLock(classMutex);

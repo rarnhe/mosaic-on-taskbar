@@ -1,0 +1,100 @@
+#pragma once
+#include "match.h"
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string_view>
+
+namespace taskbar {
+// Only plain window data and opaque leases cross dispatcher boundaries.
+// A window survives a template unload, visibility change or missing geometry.
+struct TaskbarState {
+    Bar bar;
+    std::weak_ptr<int> observer;
+    unsigned strength=0;
+    const wchar_t* source=L"none";
+};
+struct Assignment {
+    Match identity;
+    unsigned count=0;
+    const wchar_t* source=L"none";
+};
+class Lifecycle {
+    std::mutex mutex;
+    std::map<uintptr_t,TaskbarState> windows;
+
+    static void detach(TaskbarState& s) {
+        s.observer.reset();
+        s.strength=0;
+        s.source=L"none";
+    }
+public:
+    // Called by the native receiver even when no XAML targets are loaded.
+    void refresh(std::vector<Bar> const& snapshot) {
+        std::lock_guard lock(mutex);
+        std::erase_if(windows,[&](auto const& entry) {
+            return std::none_of(snapshot.begin(),snapshot.end(),[&](auto const& b){
+                return b.window==entry.first;
+            });
+        });
+        for (auto const& b:snapshot) {
+            auto& s=windows[b.window];
+            if (!sameBar(s.bar,b) || s.bar.thread!=b.thread || !b.active) detach(s);
+            s.bar=b;
+        }
+    }
+    Assignment bind(std::shared_ptr<int> const& token,Evidence const& e,unsigned thread) {
+        std::lock_guard lock(mutex);
+        std::vector<Bar> bars;
+        TaskbarState* current=nullptr;
+        for (auto& [id,s]:windows) {
+            if (!s.bar.active) continue;
+            auto b=s.bar;
+            b.sameThread=thread && b.thread==thread;
+            bars.push_back(b);
+            if (s.observer.lock()==token) current=&s;
+        }
+        Assignment out;
+        out.count=static_cast<unsigned>(bars.size());
+        auto& match=out.identity;
+        match=identify(bars,e,current?std::optional<Bar>{current->bar}:std::nullopt);
+        // A single taskbar can host a clipped Grid with no size match.
+        if (!match.bar && bars.size()==1 && !match.votes && !e.window)
+            match={bars.front(),L"single-window"};
+        // A positive HWND or physical vote must never be redirected to a
+        // different window simply because another observer already owns it.
+        if (!match.bar && !match.votes && !e.window) {
+            const Bar* only=nullptr;
+            unsigned candidates=0;
+            for (auto const& b:bars) {
+                if (!windows.at(b.window).observer.expired()) continue;
+                if (!sizeMatches(b.client,e.host,e.scale,1) &&
+                    !sizeMatches(b.client,e.island,e.scale,2)) continue;
+                ++candidates;
+                only=&b;
+            }
+            if (candidates==1) match={*only,L"unique-remaining"};
+        }
+        if (!match.bar) return out;
+        auto& target=windows.at(match.bar->window);
+        const std::wstring_view method=match.method;
+        const unsigned strength=method==L"island-hwnd"?4u:method==L"physical-center"?3u:
+                                method==L"unique-remaining"?1u:2u;
+        if (current!=&target) {
+            if (current) detach(*current);
+            if (!target.observer.expired() && target.strength>=strength) {
+                match={{},L"already-bound"};
+                return out;
+            }
+            target.observer=token;
+            target.strength=strength;
+            target.source=match.method;
+        } else if (method!=L"cached" && strength>target.strength) {
+            target.strength=strength;
+            target.source=match.method;
+        }
+        out.source=target.source;
+        return out;
+    }
+};
+}

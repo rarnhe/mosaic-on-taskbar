@@ -51,11 +51,11 @@ int testCompositionTrack() {
     for (auto* f:{&left,&right}) {
         f->start.Width(200);f->root.Children().Append(f->start);f->layoutAt(320);
     }
-    taskbar::TaskbarState a,b;
+    taskbar::HostLayout a,b;
     const auto epoch=Clock::now()-std::chrono::seconds(2);
     taskbar_ipc::Display value{taskbar_ipc::Mode::normal,std::wstring(60,L'W'),L"Info"};
     unsigned request=1;
-    auto paint=[&](Fixture& f,taskbar::TaskbarState& state,double x) {
+    auto paint=[&](Fixture& f,taskbar::HostLayout& state,double x) {
         f.layoutAt(320);
         auto view=taskbar::measure(f.root);
         // Simulate two equal taskbars without preassigning a Mapping to the Grid.
@@ -109,20 +109,27 @@ int testThreeDisplays() {
     using taskbar_ipc::Mode;
     taskbar_ipc::Frame frameData{{{Mode::normal,L"a",L"g"},{Mode::mosaic,L"z",L""},
         {Mode::mosaic,L"v",L""},{Mode::mosaic,L"h",L""},
-        {Mode::mosaic,L"dd",L""},{Mode::mosaic,L"hh",L""}},TaskbarState::Clock::now(),1};
-    // Render into real XAML hosts, simulating only the desktop geometry.
+        {Mode::mosaic,L"dd",L""},{Mode::mosaic,L"hh",L""}},HostLayout::Clock::now(),1};
+    // Supply a primary HWND once. The two 1920-wide hosts have no usable
+    // screen coordinates. B must get the remaining slot after C binds.
+    Lifecycle lifetime;
+    lifetime.refresh(bars);
+    std::array<std::shared_ptr<int>,4> leases{};
+    for (auto& lease:leases) lease=std::make_shared<int>();
     for (auto const& b:bars) {
         Fixture f(false);
         f.start.HorizontalAlignment(HorizontalAlignment::Center);
         f.root.Children().Append(f.start);f.layoutAt(320);
-        TaskbarState state;
+        HostLayout state;
         bool shown=false;
         for (int i=0;i<6;++i) {
             auto view=measure(f.root);
             view.barCount=3;
-            Evidence e;e.host=view.client;
-            if (!i) e.anchors={{{b.client.x+b.client.width/2-20,b.client.y+4,40,40},{136,4,48,40}}};
-            view.identity=identify(bars,e,state.binding);
+            Evidence e;e.host={0,0,b.client.width,b.client.height};
+            if (!i && b.primary) e.window=b.window;
+            e.anchors.resize(b.window==1?3:7,{{0,0,20,20},{}});
+            view.identity=lifetime.bind(leases[b.window],e,0).identity;
+            if (!i && b.window==2 && std::wstring_view(view.identity.method)!=L"unique-remaining") return 370;
             shown=state.render(f.root,view,frameData,true);
         }
         if (!shown || state.visibleMask!=3 || state.first!=2*b.window-1) return 368;
@@ -170,7 +177,7 @@ int testCompositionEmoji() {
     }
     Fixture f(false);
     f.start.Width(200);f.root.Children().Append(f.start);f.layoutAt(320);
-    taskbar::TaskbarState state;
+    taskbar::HostLayout state;
     taskbar_ipc::Display value{taskbar_ipc::Mode::normal,L"😄",L""};
     auto step=[&]{return state.render(f.root,taskbar::measure(f.root),{{value},{},1},true);};
     for(int i=0;i<5;++i) step();
@@ -457,8 +464,8 @@ int testTaskbarLifecycle(bool dots) {
     auto found=scan(f.root);auto initial=measure(host);
     if (found.host!=host || initial.native.start || initial.native.task!=app ||
         !initial.native.structure || !initial.native.ready()) return 281;
-    TaskbarState state;
-    const auto epoch=TaskbarState::Clock::now()-std::chrono::seconds(1);
+    HostLayout state;
+    const auto epoch=HostLayout::Clock::now()-std::chrono::seconds(1);
     const auto value=dots?taskbar_ipc::Display{taskbar_ipc::Mode::mosaic,
         L"任务栏完全独立显示跨屏点阵滚动测试长文字无需开始按钮",L""}:
         taskbar_ipc::Display{taskbar_ipc::Mode::normal,
@@ -523,7 +530,7 @@ int testTaskbarOccupancy() {
     if (found.host!=f.root || found.trays.size()!=1 || found.trays.front()!=tray) return 293;
     const auto native=measure(f.root);
     const auto before=watcher::bounds(f.start,f.root);
-    TaskbarState state;
+    HostLayout state;
     taskbar_ipc::Display value{taskbar_ipc::Mode::normal,L"Title",L"Info"};
     auto step=[&]{f.layoutAt(320);return state.render(f.root,measure(f.root),{{value},{},1},true);};
     for (int i=0;i<5;++i) step();
@@ -582,8 +589,8 @@ int testTaskbarVertical() {
     repeater.Children().Append(app);f.root.Children().Append(repeater);f.root.Children().Append(tray);
     auto arrange=[&]{f.root.Measure({48,320});f.root.Arrange({0,0,48,320});f.root.UpdateLayout();};
     arrange();
-    TaskbarState state;
-    const auto epoch=TaskbarState::Clock::now()-std::chrono::seconds(2);
+    HostLayout state;
+    const auto epoch=HostLayout::Clock::now()-std::chrono::seconds(2);
     taskbar_ipc::Display value{taskbar_ipc::Mode::normal,L"ABCDEFGHIJKLMNOPQRSTUVWXYZ",L"深圳"};
     bool centered=true;
     auto step=[&]{arrange();return state.render(f.root,measure(f.root),{{value},epoch,centered?1u:2u},centered);};

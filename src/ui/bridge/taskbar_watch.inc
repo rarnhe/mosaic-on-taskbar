@@ -59,14 +59,15 @@ private:
     }
     DispatcherTimer timer;
     event_token tickToken{}, layoutToken{}, unloadToken{}, loadToken{};
-    taskbar::TaskbarState state;
+    taskbar::HostLayout state;
+    std::shared_ptr<int> lease;
     using Clock=std::chrono::steady_clock;
     Clock::time_point retryAfter{};
     bool running=false,suspended=false,changing=false;
     std::wstring lastStatus;
     void pause() { timer.Stop(); running=false; }
     void resetLayout() {
-        pause();state.clear();taskbar::trays.update(this,{});
+        pause();lease.reset();state.clear();taskbar::trays.update(this,{});
         retryAfter={};lastStatus.clear();
     }
     void layoutChanged() { if (!changing && !suspended) start(); }
@@ -83,7 +84,17 @@ private:
             return;
         }
         auto host=element.try_as<Grid>();
-        const auto view=state.inspect(host,island);
+        if (!lease) lease=std::make_shared<int>();
+        const auto view=taskbar::measure(host,island,&owner->taskbars,lease);
+        if (!view.identity.bar) {
+            if (state.binding) state.clear();
+            auto status=L"Taskbar waiting for physical taskbar identity match="+
+                std::wstring(view.identity.method)+L" taskbars="+std::to_wstring(view.barCount)+
+                L" centers="+std::to_wstring(view.identity.votes)+L"/"+std::to_wstring(view.anchorCount)+
+                L" width="+std::to_wstring(view.client.width);
+            if (status!=lastStatus) {lastStatus=status;Log(status);}
+            return;
+        }
         const bool primary=view.primary();
         auto frame=owner->frame();
         DWORD alignment=1,bytes=sizeof(alignment);
@@ -97,7 +108,7 @@ private:
             <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
             <<L" hwnd="<<(view.identity.bar?view.identity.bar->window:0)
             <<L" match="<<view.identity.method<<L" centers="<<view.identity.votes<<L"/"<<view.anchorCount
-            <<L" precise="<<view.precise
+            <<L" source="<<view.source<<L" precise="<<view.precise
             <<L" start="<<bool(view.native.start)<<L" task="<<bool(view.native.task)
             <<L" occupied="<<state.space.occupied.size()<<L" gaps="<<state.space.available.size()
             <<L" visible="<<shown<<L" status="<<state.status;

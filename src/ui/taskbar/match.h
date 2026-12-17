@@ -7,7 +7,8 @@ struct Bar {
     uintptr_t window=0,monitor=0;
     layout::Box client{};
     bool primary=false,sameThread=false;
-    unsigned index=0;
+    unsigned index=0,thread=0;
+    bool active=true;
 };
 struct Anchor {
     layout::Box screen,local;

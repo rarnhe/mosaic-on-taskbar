@@ -5,7 +5,7 @@
 namespace taskbar {
 // Only native taskbar layout is read. The hand-in visual owns all rendering.
 // Keep separate screens and cached geometry across temporary occlusion.
-struct TaskbarState {
+struct HostLayout {
     std::optional<Bar> binding;
     taskbar_visual::Host layer;
     std::array<std::unique_ptr<taskbar_visual::Screen>,2> screens;
@@ -16,10 +16,10 @@ struct TaskbarState {
     bool vertical=false;
     const wchar_t* status=L"idle";
     using Clock=std::chrono::steady_clock;
-    TaskbarState()=default;
-    TaskbarState(TaskbarState const&)=delete;
-    TaskbarState& operator=(TaskbarState const&)=delete;
-    ~TaskbarState() noexcept {try {clear();} catch (...) {}}
+    HostLayout()=default;
+    HostLayout(HostLayout const&)=delete;
+    HostLayout& operator=(HostLayout const&)=delete;
+    ~HostLayout() noexcept {try {clear();} catch (...) {}}
     void hide() {
         layer.hide();
         visibleMask=0;
@@ -28,9 +28,6 @@ struct TaskbarState {
     void clear() {
         first=0;hide();screens={};layer.detach();binding.reset();space={};pending.clear();
         samples=0;
-    }
-    Surface inspect(Grid const& host,HWND island) {
-        return measure(host,island,layer.intact(host)?binding:std::nullopt);
     }
     bool prepare(Grid const& host,Surface const& view,bool centered) {
         if (view.identity.bar && binding && !sameBar(*binding,*view.identity.bar)) clear();
