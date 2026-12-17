@@ -72,7 +72,7 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 
 - Normal：DirectWrite TextLayout → Glyph Outline → CompositionPathGeometry → ShapeVisual。保留双行、主题和 upright 竖排；混合方向使用 18 DIP 字格及常见组合字符分组。支持 DirectWrite COLR/CPAL 彩色矢量 Emoji（如 😄），不支持的色彩格式仍使用单色轮廓；小字号 ClearType 不保证与原 TextBlock 完全相同。
 - Mosaic：DirectWrite Alpha/彩色字形图层 → Columns + 稀疏颜色点 → CompositionPathGeometry → ShapeVisual。普通文字保持原亮灭采样，每个有墨迹的普通字形在骨架端点中随机着色一个点，闭合字形优先选转折点；COLR/CPAL Emoji（如 😄）按字体调色板逐点选择主色，同色点合并为单个几何/画刷。保留 2×2 物理像素、1px 间隔、滚动及混合 DPI/方向映射。变体选择符、肤色修饰、常见 ZWJ、旗帜序列合并采样；不支持的字体颜色格式仍使用单色，低分辨率不保证保留每个微小细节。
-- Direct2D 仅在 src/ui/geometry 中创建和处理与设备无关的路径，不负责绘制；不使用 D3D11、DrawingSurface、纹理或绘图上下文。Composition 的固定裁剪、局部定位和动画位移分别位于独立 Visual，横向向左，竖向向上。Normal 每秒 24 DIP、Mosaic 每 100ms 一列，不支持动画定位时按同一 epoch 计算位移。
+- Direct2D 仅在 src/ui/geometry 中创建和处理与设备无关的路径，不负责绘制；不使用 D3D11、DrawingSurface、纹理或绘图上下文。Composition 在本地裁剪层内移动内容，横向向左，竖向向上。Normal 每秒 24 DIP、Mosaic 每 100ms 一列，不支持动画定位时按同一 epoch 计算位移。
 - 未定位任务栏仍参与本地布局，排在已定位屏幕后。自动模式等待目标屏幕 800ms 后允许回退到主屏或其他可用任务栏。指定编号时等待对应区域，不随机回退。
 
 ## 实机验收

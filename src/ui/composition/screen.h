@@ -12,12 +12,12 @@ class Screen {
     std::shared_ptr<const NormalRaster> oldTitle,oldMessage;
     comp::CompositionSpriteShape oldDots{nullptr};
     bool row(NormalRow& view,Track& track,std::shared_ptr<const NormalRaster>& old,
-             layout::Box flow,bool up,double offset,double capacity,Clock::time_point epoch) {
+             layout::Box flow,bool up,Clock::time_point epoch) {
         auto data=view.data();
         if (!data) {track.hide();old.reset();return true;}
         if (old!=data) {track.bind(view.element(),view.copy());old=data;}
         const auto length=data->plan.length(up);
-        return track.draw(layout::flow(flow,up),up,offset,capacity,length,motion::Loop::text(length),epoch);
+        return track.draw(layout::flow(flow,up),up,length,motion::Loop::text(length),epoch);
     }
 public:
     explicit Screen(comp::ContainerVisual const& root)
@@ -36,7 +36,9 @@ public:
         if (value.mode==taskbar_ipc::Mode::mosaic) {
             first.hide();second.hide();
             const unsigned rows=area.rows(),count=area.columns();
-            if (!rows || !count || !dots.configure(value.title,rows,area.scale,up,false,light?winrt::Windows::UI::Color{255,0,0,0}:winrt::Windows::UI::Color{255,255,255,255},seed,light)) {
+            using Color=winrt::Windows::UI::Color;
+            const auto foreground=light?Color{255,0,0,0}:Color{255,255,255,255};
+            if (!rows || !count || !dots.configure(value.title,rows,area.scale,up,false,foreground,seed,light)) {
                 mosaicTrack.hide();return false;
             }
             if (oldDots!=dots.identity()) {mosaicTrack.bind(dots.element(),dots.copy());oldDots=dots.identity();}
@@ -45,7 +47,7 @@ public:
             box.height=thickness;box.width=mosaic::extent(count)/area.scale;
             const auto length=mosaic::extent(static_cast<unsigned>(dots.columns()-1))/area.scale;
             auto loop=motion::Loop::dots(dots.period(),static_cast<int32_t>(dots.columns()));
-            return mosaicTrack.draw(layout::flow(box,up),up,0,box.width,length,loop,epoch);
+            return mosaicTrack.draw(layout::flow(box,up),up,length,loop,epoch);
         }
         mosaicTrack.hide();
         if (value.mode!=taskbar_ipc::Mode::normal && value.mode!=taskbar_ipc::Mode::nativeText) {
@@ -57,9 +59,9 @@ public:
         if (a+b>box.height || a+b<=0) {first.hide();second.hide();return false;}
         box.y+=(box.height-a-b)/2;
         box.height=a;
-        const bool one=row(title,first,oldTitle,box,up,0,area.length,epoch);
+        const bool one=row(title,first,oldTitle,box,up,epoch);
         box.y+=a;box.height=b;
-        const bool two=row(message,second,oldMessage,box,up,0,area.length,epoch);
+        const bool two=row(message,second,oldMessage,box,up,epoch);
         return one && two;
     }
 };

@@ -3,7 +3,6 @@
 #include "intervals.h"
 #include "../mosaic/sampling.h"
 #include <chrono>
-#include <map>
 #include <mutex>
 #include <utility>
 
@@ -49,6 +48,7 @@ struct Route {
     Origin monitor;
     unsigned number,seed;
     bool fallback;
+    unsigned expected=0;
 };
 struct Choice {
     unsigned first=0,selected=0;
@@ -60,6 +60,7 @@ class Registry {
         const void* owner;
         std::optional<Origin> origin;
         std::vector<bool> usable;
+        uint64_t measuredFor=0;
         unsigned first=0;
     };
     std::vector<Bar> bars;
@@ -67,24 +68,25 @@ class Registry {
     const void* selected=nullptr;
     unsigned side=0;
     uint64_t current=0;
-    bool explicitBound=false;
+    std::optional<Origin> boundOrigin;
 public:
     void remove(const void* key) {
         std::lock_guard lock(mutex);
         std::erase_if(bars,[&](auto const& b){return b.owner==key;});
-        if (bars.empty()) {current=0;explicitBound=false;}
+        if (bars.empty()) {current=0;boundOrigin.reset();}
         if (selected==key) selected=nullptr;
     }
     Choice publish(const void* key,std::optional<Origin> origin,std::vector<bool> usable,Route route) {
         std::lock_guard lock(mutex);
         auto it=std::find_if(bars.begin(),bars.end(),[&](auto const& b){return b.owner==key;});
-        if (it==bars.end()) bars.push_back({key,origin,std::move(usable)});
+        if (it==bars.end()) bars.push_back({key,origin,std::move(usable),route.request});
         else {
             if (origin) it->origin=origin;
             if (selected==key && usable.size()!=it->usable.size()) {
-                selected=nullptr;explicitBound=false;
+                selected=nullptr;boundOrigin.reset();
             }
             it->usable=std::move(usable);
+            it->measuredFor=route.request;
         }
         std::stable_sort(bars.begin(),bars.end(),[](auto const& a,auto const& b){
             if (!a.origin || !b.origin) return bool(a.origin)>bool(b.origin);
@@ -99,12 +101,23 @@ public:
         }
         if (route.request<current) return result;
         if (route.request!=current) {
-            current=route.request;selected=nullptr;explicitBound=false;
+            current=route.request;selected=nullptr;boundOrigin.reset();
         }
-        if (!selected && !explicitBound) {
+        if (!selected) {
             if (route.number) {
-                for (auto const& b:bars) if (route.number>=b.first && route.number-b.first<b.usable.size()) {
-                    selected=b.owner;side=route.number-b.first;explicitBound=true;break;
+                // During cold start a right-hand bar may publish before the
+                // left-hand bar. Do not bind against temporary numbering.
+                if (!route.fallback && (bars.size()<route.expected ||
+                    (route.expected>1 && !bars.back().origin))) return result;
+                for (auto const& b:bars) {
+                    if (boundOrigin) {
+                        if (b.origin!=boundOrigin || side>=b.usable.size()) continue;
+                    } else {
+                        if (route.number<b.first || route.number-b.first>=b.usable.size()) continue;
+                        side=route.number-b.first;
+                    }
+                    if (b.measuredFor==current && b.usable[side]) {selected=b.owner;boundOrigin=b.origin;}
+                    break;
                 }
             } else {
                 // Wait for the requested screen during discovery before falling back.
@@ -112,6 +125,9 @@ public:
                 for (auto const& b:bars) {
                     const int rank=b.origin==route.monitor?0:b.origin==Origin{}?1:b.origin?2:3;
                     if (rank>=best || (rank && !route.fallback)) continue;
+                    // Normal and Mosaic have different minimum dimensions.
+                    // Never use the preceding request's availability mask.
+                    if (b.measuredFor!=current) continue;
                     std::vector<unsigned> candidates;
                     for (unsigned i=0;i<b.usable.size();++i) if (b.usable[i]) candidates.push_back(i);
                     if (candidates.empty()) continue;

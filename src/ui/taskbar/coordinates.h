@@ -60,22 +60,24 @@ struct Mapping {
 };
 // A clipped or differently scaled peer is not a reliable physical anchor.
 inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& item,double scale,
-                                     std::vector<Mapping>& compatible) {
-    compatible.clear();
+                                     std::vector<Mapping>& compatible,unsigned& count) {
+    compatible.clear();count=0;
     auto anchor=item==host?projectedRect(host):screenRect(item);
     auto local=watcher::bounds(item,host);
     if (anchor && (std::abs(anchor->width-local.width*scale)>2 ||
                    std::abs(anchor->height-local.height*scale)>2)) anchor.reset();
-    std::optional<Mapping> match;
+    std::optional<Mapping> match,sameThread;
+    unsigned threadMatches=0;
     bool ambiguous=false;
     for (auto cls:{L"Shell_TrayWnd",L"Shell_SecondaryTrayWnd"}) {
         HWND hwnd=nullptr;
         while ((hwnd=FindWindowExW(nullptr,hwnd,cls,nullptr))) {
             DWORD pid{};
-            GetWindowThreadProcessId(hwnd,&pid);
+            auto tid=GetWindowThreadProcessId(hwnd,&pid);
             RECT r{};POINT origin{};
             if (pid!=GetCurrentProcessId() || !IsWindowVisible(hwnd) ||
                 !GetClientRect(hwnd,&r) || !ClientToScreen(hwnd,&origin)) continue;
+            ++count;
             OffsetRect(&r,origin.x,origin.y);
             auto client=pixels(r);
             Mapping m{hwnd,client,client.x,client.y,scale,hwnd==FindWindowW(L"Shell_TrayWnd",nullptr)};
@@ -86,14 +88,15 @@ inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& it
                 if (!layout::intersect(client,*anchor)) continue;
                 m.x=anchor->x-local.x*scale; m.y=anchor->y-local.y*scale;
             } else {
-                // Without an anchor only a unique full-client match is safe.
+                // Use thread affinity only to break ties between equal-size bars.
                 if (!full) continue;
+                if (tid==GetCurrentThreadId()) {sameThread=m;++threadMatches;}
             }
             if (match) ambiguous=true;
             match=m;
         }
     }
-    if (ambiguous) return {};
+    if (ambiguous) return threadMatches==1?sameThread:std::nullopt;
     return match;
 }
 // Separate XAML dispatchers share physical rectangles only. Never dereference
@@ -139,6 +142,7 @@ struct Surface {
     layout::Box client{};
     Occupancy native;
     std::optional<Mapping> map;
+    unsigned barCount=0;
     Origin origin() const {
         if (!map) return {};
         MONITORINFO info{};info.cbSize=sizeof(info);
@@ -178,11 +182,11 @@ inline Surface measure(Grid const& host) {
     std::vector<Mapping> compatible;
     // Locate the taskbar itself first. Any measurable native descendant is
     // an optional coordinate anchor, never a lifetime or visibility gate.
-    view.map=locate(host,host,scale,compatible);
+    view.map=locate(host,host,scale,compatible,view.barCount);
     if (!view.map && view.native.task)
-        view.map=locate(host,view.native.task,scale,compatible);
+        view.map=locate(host,view.native.task,scale,compatible,view.barCount);
     if (!view.map && view.native.start && view.native.start!=view.native.task)
-        view.map=locate(host,view.native.start,scale,compatible);
+        view.map=locate(host,view.native.start,scale,compatible,view.barCount);
     constrain(view,compatible);
     return view;
 }

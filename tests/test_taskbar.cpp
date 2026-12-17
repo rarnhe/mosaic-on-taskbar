@@ -40,6 +40,17 @@ int main(int argc, char** argv) {
         Registry group;
         int a=0,b=0;
         Origin left{-1080,-100},right{0,0};
+        // Reverse cold-start order, including a delayed second dispatcher.
+        Route pinned{1,right,1,0,false,2};
+        if (group.publish(&b,right,{false,false},pinned).selected ||
+            group.publish(&b,right,{true,true},pinned).selected ||
+            group.publish(&a,left,{false,false},pinned).selected ||
+            group.publish(&a,left,{true,true},pinned).selected!=1 ||
+            group.publish(&b,right,{true,true},pinned).selected) return 109;
+        group.remove(&a);
+        if (group.publish(&b,right,{true,true},pinned).selected ||
+            group.publish(&a,left,{true,true},pinned).selected!=1) return 110;
+        group.remove(&a);group.remove(&b);
         Route route{1,right,0,1,false};
         if (group.publish(&a,left,{true,true},route).selected) return 95;
         if (group.publish(&b,right,{true,true},route).selected!=4) return 96;

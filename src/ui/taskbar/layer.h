@@ -4,8 +4,7 @@
 
 namespace taskbar {
 // Only native taskbar layout is read. The hand-in visual owns all rendering.
-// Retain the screens during temporary geometry loss; reclip measured free
-// intervals immediately after the first stable mount.
+// Keep one local screen and its cached geometry across temporary occlusion.
 struct TaskbarState {
     HWND hwnd{};
     taskbar_visual::Host layer;
@@ -92,7 +91,7 @@ struct TaskbarState {
         const auto seed=mosaic::mix(static_cast<unsigned>(frame.epoch.time_since_epoch().count()) ^
                                     static_cast<unsigned>(frame.request));
         Route route{frame.request,{target.left,target.top},target.region,seed,
-                    Clock::now()-frame.epoch>=std::chrono::milliseconds(800)};
+                    Clock::now()-frame.epoch>=std::chrono::milliseconds(800),view.barCount};
         choice=regions.publish(this,view.map?std::optional<Origin>{view.origin()}:std::nullopt,usable,route);
         if (!ready) return false;
         if (value.empty() || !choice.selected || !usable[choice.selected-choice.first]) {

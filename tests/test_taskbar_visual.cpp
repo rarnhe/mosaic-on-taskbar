@@ -67,7 +67,7 @@ int testCompositionTrack() {
     auto& track=b.screen->titleTrack();
     auto data=b.screen->titleData();
     auto viewport=track.element(),moving=track.animationTarget();
-    if (track.logical().Offset().x!=0 || viewport.Size().x!=120 || !viewport.Clip() ||
+    if (track.element().Offset().x!=0 || viewport.Size().x!=120 || !viewport.Clip() ||
         !track.scrolling() || track.origin()!=epoch || right.root.Children().Size()!=1) return 261;
     // Immediate reclip on task button growth; geometry and epoch survive.
     right.start.Width(220);
@@ -80,7 +80,7 @@ int testCompositionTrack() {
     if (!paint(right,b,0) || viewport.Opacity()!=1 || b.screen->titleData()!=data ||
         track.origin()!=epoch) return 264;
     a.clear();
-    if (!paint(right,b,0) || track.logical().Offset().x!=0 || track.origin()!=epoch) return 265;
+    if (!paint(right,b,0) || track.element().Offset().x!=0 || track.origin()!=epoch) return 265;
     ++request;
     value={taskbar_ipc::Mode::mosaic,L"深圳跨屏点阵长文字滚动测试",L""};
     if (!paint(right,b,0) || !b.screen->dotTrack().scrolling()) return 266;
@@ -99,10 +99,10 @@ int testCompositionMixedTrack() {
     const taskbar::Section vertical{0,0,88,48,1.5,true};
     const auto epoch=Clock::now()-std::chrono::seconds(1);
     if (!screen.draw(vertical,{taskbar_ipc::Mode::normal,L"ABCDEFGHIJKLMNO",L"状态"},false,epoch) ||
-        screen.titleTrack().logical().Offset().y!=0 ||
+        screen.titleTrack().element().Offset().y!=0 ||
         screen.titleTrack().element().Size().y!=88 || !screen.titleTrack().scrolling()) return 271;
     if (!screen.draw(vertical,{taskbar_ipc::Mode::mosaic,L"混合屏幕跨屏点阵",L""},false,epoch) ||
-        screen.dotTrack().logical().Offset().y!=0 || !screen.dotTrack().scrolling() ||
+        screen.dotTrack().element().Offset().y!=0 || !screen.dotTrack().scrolling() ||
         screen.dotTrack().origin()!=epoch) return 272;
     host.hide();screen.hide();
     if (screen.dotTrack().element().Opacity()!=0) return 273;
@@ -527,14 +527,14 @@ int testTaskbarVertical() {
     for(int i=0;i<5;++i) step();
     if (!step() || !state.vertical || state.pending.size()!=2 ||
         state.space.available!=std::vector<Interval>{{0,120},{160,280}} ||
-        state.screen->titleTrack().logical().Offset().y!=0 ||
+        state.screen->titleTrack().element().Offset().y!=0 ||
         !state.screen->titleTrack().scrolling()) return 301;
     auto root=state.layer.element();
     value={taskbar_ipc::Mode::mosaic,L"深圳天气晴朗点阵垂直滚动测试",L""};
     if (!step() || state.layer.element()!=root || !state.screen->dotTrack().scrolling()) return 302;
     const auto clip=state.screen->dotTrack().element();
     if (clip.Size().x!=38 || clip.Offset().x!=5 || clip.Offset().y!=0 || clip.Size().y!=119 ||
-        state.screen->dotTrack().logical().Offset().y!=0) return 303;
+        state.screen->dotTrack().element().Offset().y!=0) return 303;
     centered=false;app.Margin({0,0,0,0});
     if (!step() || state.space.available!=std::vector<Interval>{{40,280}} ||
         state.screen->dotTrack().element()!=clip || clip.Offset().y!=40 ||
