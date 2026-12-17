@@ -11,7 +11,7 @@
       ui/
         bridge/      Explorer 接入与原生宿主生命周期
         watcher/     原生控件只读观察
-        taskbar/     空间计算与全局显示带
+        taskbar/     独立区域、编号与目标选择
         geometry/    Direct2D 几何接口
         mosaic/      DirectWrite 点阵采样
         composition/ 显示、裁剪、动画
@@ -66,12 +66,14 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 
 每个任务栏 Grid 通过 ElementCompositionPreview 挂载独立 ContainerVisual。只在宿主 hand-in visual 空闲时挂载，绝不替换外部 Visual 或增加 XAML Children。开始按钮、应用、搜索、小组件、托盘仅作为实际占用区或可选定位参考，不控制显示生命周期。主屏开始按钮消失时，不影响其他任务栏。宿主卸载时释放本地 Visual；原有 IPC 内容及单调时钟起点保留。
 
-按虚拟桌面显示器左边界、上边界依次排列空闲区，允许负坐标。首次安全挂载需要连续四次稳定测量，之后应用开关、居中/左对齐切换或间隙尺寸变化直接更新裁剪和逻辑偏移，不再全屏隐藏等待稳定。若布局暂不可测或空闲区完全被占据，则隐藏并保留几何缓存，恢复时按原时间起点继续。
+每块有任务栏的屏幕独立划区，按显示器左边界、上边界排序，从 1 编号。居中时依次为按钮组左、右两区，居左时只有右区。区域内取扣除控件后最长的连续空间。被占满的区域保留编号。首次挂载等待四次稳定测量，之后直接更新裁剪，长文本只在所选区域内滚动。
+
+发送时记录前台窗口所在屏幕，窗口不可用时取鼠标所在屏幕。每次发送都重新抽选可用区域、生成配色并重启动画。切换焦点或调整窗口数量不会重抽。指定区域示例为 `MosaicTaskbar.exe --region 2 "深圳😄"` 或 `MosaicTaskbar.exe --region 1 "标题" "第二行"`。只保留最近一条消息。
 
 - Normal：DirectWrite TextLayout → Glyph Outline → CompositionPathGeometry → ShapeVisual。保留双行、主题和 upright 竖排；混合方向使用 18 DIP 字格及常见组合字符分组。支持 DirectWrite COLR/CPAL 彩色矢量 Emoji（如 😄），不支持的色彩格式仍使用单色轮廓；小字号 ClearType 不保证与原 TextBlock 完全相同。
-- Mosaic：DirectWrite Alpha/彩色字形图层 → Columns + 稀疏颜色点 → CompositionPathGeometry → ShapeVisual。普通文字沿用原亮灭采样；COLR/CPAL Emoji（如 😄）按字体调色板逐点选择主色，同色点合并为单个几何/画刷。保留 2×2 物理像素、1px 间隔、滚动及混合 DPI/方向映射。变体选择符、肤色修饰、常见 ZWJ、旗帜序列合并采样；不支持的字体颜色格式仍使用单色，低分辨率不保证保留每个微小细节。
-- Direct2D 仅在 src/ui/geometry 中创建和处理与设备无关的路径，不负责绘制；不使用 D3D11、DrawingSurface、纹理或绘图上下文。Composition 的固定裁剪、全局偏移和动画位移分别位于独立 Visual，横向向左，竖向向上。Normal 每秒 24 DIP、Mosaic 每 100ms 一列（混合字格保持同一进度），不支持动画定位时按同一 epoch 计算位移。
-- 单任务栏允许安全的本地坐标；多任务栏未定位时暂不加入显示带，不猜测物理位置。真实屏幕间同步可能有刷新率误差，Explorer 重启后仍需重新发送内容。
+- Mosaic：DirectWrite Alpha/彩色字形图层 → Columns + 稀疏颜色点 → CompositionPathGeometry → ShapeVisual。普通文字保持原亮灭采样，每个有墨迹的普通字形在骨架端点中随机着色一个点，闭合字形优先选转折点；COLR/CPAL Emoji（如 😄）按字体调色板逐点选择主色，同色点合并为单个几何/画刷。保留 2×2 物理像素、1px 间隔、滚动及混合 DPI/方向映射。变体选择符、肤色修饰、常见 ZWJ、旗帜序列合并采样；不支持的字体颜色格式仍使用单色，低分辨率不保证保留每个微小细节。
+- Direct2D 仅在 src/ui/geometry 中创建和处理与设备无关的路径，不负责绘制；不使用 D3D11、DrawingSurface、纹理或绘图上下文。Composition 的固定裁剪、局部定位和动画位移分别位于独立 Visual，横向向左，竖向向上。Normal 每秒 24 DIP、Mosaic 每 100ms 一列，不支持动画定位时按同一 epoch 计算位移。
+- 未定位任务栏仍参与本地布局，排在已定位屏幕后。自动模式等待目标屏幕 800ms 后允许回退到主屏或其他可用任务栏。指定编号时等待对应区域，不随机回退。
 
 ## 实机验收
 
@@ -85,18 +87,18 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 Get-Content .\Taskbar.log -Tail 100 | Select-String "Taskbar|HRESULT"
 ~~~
 
-日志中 `Taskbar primary` 表示主任务栏，`secondary` 表示副屏，`local` 表示尚未确定桌面位置。查看 `mode`、`status`、`origin`、`totalDip`、`range`、`offset` 和 `dotOffset` 核对每段的物理位置及逻辑偏移。`visible=1` 只表示显示层已完成放置，实际可见性需要目视确认。
+日志中 `Taskbar primary` 表示主任务栏，`secondary` 表示副屏，`local` 表示尚未确定桌面位置。查看 `mode`、`status`、`origin`、`firstRegion`、`selected` 和 `range` 核对编号与本地空间。`visible=1` 只表示显示层已完成放置，实际可见性需要目视确认。
 
 1. 关闭小组件后冷启动，分别发送单字段、双字段内容。再打开小组件，检查重排和点击穿透。
 2. 切换居中和靠左，增减图标，展开搜索框，检查图标、托盘和显示层不重叠。
-3. 双屏使用不同缩放比例，将副屏放在主屏左侧。确认短句只出现一次。发送长句后检查跨区接续，再改变主屏、拔插副屏、切换横竖方向，确认不需要重发内容。
+3. 双屏使用不同缩放比例，将副屏放在主屏左侧。确认短句只出现一次。在两屏分别触发长句，确认只在前台屏幕的单一区域滚动。重复发送、拔插副屏、切换横竖方向并检查编号和端点颜色。
 
 ~~~powershell
 .\MosaicTaskbar.exe ("甲乙丙丁壹贰叁肆" * 20)
-.\MosaicTaskbar.exe ("跨屏滚动测试 ABC 123 " * 26) "第二行"
+.\MosaicTaskbar.exe ("区域滚动测试 ABC 123 " * 26) "第二行"
 ~~~
 
-4. 无参数清屏，确认只移除自有 Composition Visual、接收端继续工作。手动重启 Explorer 后重新发送并检查恢复。
+4. 无参数清屏，确认只隐藏自有 Composition 内容、接收端继续工作。手动重启 Explorer 后重新发送并检查恢复。
 
 ## 4. 产物、接口与诊断
 
@@ -114,4 +116,4 @@ Get-Content .\Taskbar.log -Tail 100 | Select-String "Taskbar|HRESULT"
 
 ## 5. 双轨验证
 
-GitHub Actions 分别测试 GCC 和 MSVC 的模块化及整合模式；模块化编译前后断言根目录生成文件不存在，整合模式检查重复生成确定性。测试覆盖文字协议、非法输入、内部 site 生命周期、协议版本和精灵时间轴、原生占用区、跨屏布局、Composition 宿主和动画、几何与 COM 工厂。旧天气适配器专属测试已随废弃实现删除，等价生命周期与布局测试由 Composition 集成测试承担。失败也生成 test_report.md；全部成功才上传 CI 二进制 artifact。真实 Explorer 视觉测试仍需本地完成。
+GitHub Actions 分别测试 GCC 和 MSVC 的模块化及整合模式；模块化编译前后断言根目录生成文件不存在，整合模式检查重复生成确定性。测试覆盖文字协议、非法输入、内部 site 生命周期、协议版本和精灵时间轴、原生占用区、分屏选区与端点配色、Composition 宿主和动画、几何与 COM 工厂。旧天气适配器专属测试已随废弃实现删除，等价生命周期与布局测试由 Composition 集成测试承担。失败也生成 test_report.md；全部成功才上传 CI 二进制 artifact。真实 Explorer 视觉测试仍需本地完成。

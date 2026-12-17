@@ -70,7 +70,12 @@ int testProtocol() {
     TextState state;
     COPYDATASTRUCT good{packetMessage,static_cast<DWORD>(bytes.size()),bytes.data()};
     if (!state.receive(&good) || state.display()!=normal) return 64;
+    auto routed=routedPacket(normal,{3,-1080,10});
+    COPYDATASTRUCT route{routedMessage,static_cast<DWORD>(routed.size()),routed.data()};
+    if (!state.receive(&route) || state.frame().target.region!=3 || state.frame().target.left!=-1080) return 81;
     const auto epoch=state.frame().epoch;
+    --route.cbData;
+    if (state.receive(&route) || state.frame().epoch!=epoch) return 82;
     for (auto* bad:{&wrongVersion,&reserved,&unknown,&tooMany,&invalidUtf}) {
         COPYDATASTRUCT packet{packetMessage,static_cast<DWORD>(bad->size()),bad->data()};
         if (state.receive(&packet) || state.display()!=normal || state.frame().epoch!=epoch) return 65;
@@ -178,7 +183,7 @@ int testText() {
     if (sendPayload(pid,unsupported)!=SendResult::rejected || runtime->frame().content!=upper ||
         runtime->frame().epoch!=snapshot.epoch) return 76;
     if (snapshot.content!=upper || snapshot.epoch==std::chrono::steady_clock::time_point{} ||
-        sendDisplay(pid,upper)!=SendResult::accepted || runtime->frame().epoch!=snapshot.epoch) return 56;
+        sendDisplay(pid,upper)!=SendResult::accepted || runtime->frame().request!=snapshot.request+1) return 56;
     wchar_t obsolete[]={2,2,L'x',0,0};
     COPYDATASTRUCT scoped{0x57535433,sizeof(obsolete),obsolete};
     if (sendPayload(pid,scoped)!=SendResult::rejected || runtime->display()!=upper) return 55;
@@ -211,6 +216,9 @@ int testArguments() {
         emojiText.action!=Action::display || emojiText.value!=Display{Mode::normal,L"😄",L""}) return 58;
     for (auto option:{L"--text",L"--normal",L"--mosaic",L"--unknown-option",L"--self-test"})
         if (parseList({option,L"x"}).action!=Action::usage) return 43;
+    if (parseList({L"--region",L"3",L"hello"}).target.region!=3 ||
+        parseList({L"--region",L"1",L"title",L"body"}).value.mode!=Mode::normal ||
+        parseList({L"--region",L"0",L"hello"}).action!=Action::usage) return 83;
     if (parseList({L"a",L"b",L"c"}).action!=Action::usage ||
         parseList({L"line\nbreak"}).action!=Action::invalid) return 44;
     std::wstring longText(maxUnits+1,L'x');

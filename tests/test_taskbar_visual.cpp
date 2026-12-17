@@ -54,38 +54,40 @@ int testCompositionTrack() {
     taskbar::TaskbarState a,b;
     const auto epoch=Clock::now()-std::chrono::seconds(2);
     taskbar_ipc::Display value{taskbar_ipc::Mode::normal,std::wstring(60,L'W'),L"Info"};
+    unsigned request=1;
     auto paint=[&](Fixture& f,taskbar::TaskbarState& state,double x) {
         f.layoutAt(320);
         auto view=taskbar::measure(f.root);
         view.map=taskbar::Mapping{nullptr,{x,0,320,48},x,0,1,x==0};
-        return state.render(f.root,view,value,0.1,epoch);
+        return state.render(f.root,view,{value,epoch,{},request},true);
     };
     for (int i=0;i<6;++i) {paint(right,b,0);paint(left,a,-320);}
-    if (!paint(right,b,0) || !paint(left,a,-320) || a.plan.length!=240 || b.plan.length!=240 ||
-        a.screens.size()!=1 || b.screens.size()!=1) return 260;
-    auto& track=b.screens[0]->titleTrack();
-    auto data=b.screens[0]->titleData();
+    if (!paint(right,b,0) || paint(left,a,-320) || a.pending.front().length!=120 || b.pending.front().length!=120 ||
+        a.screen || !b.screen || b.choice.selected!=3) return 260;
+    auto& track=b.screen->titleTrack();
+    auto data=b.screen->titleData();
     auto viewport=track.element(),moving=track.animationTarget();
-    if (track.logical().Offset().x!=-120 || viewport.Size().x!=120 || !viewport.Clip() ||
+    if (track.logical().Offset().x!=0 || viewport.Size().x!=120 || !viewport.Clip() ||
         !track.scrolling() || track.origin()!=epoch || right.root.Children().Size()!=1) return 261;
     // Immediate reclip on task button growth; geometry and epoch survive.
     right.start.Width(220);
     if (!paint(right,b,0) || track.element()!=viewport || track.animationTarget()!=moving ||
-        track.element().Size().x!=100 || b.screens[0]->titleData()!=data || track.origin()!=epoch ||
+        track.element().Size().x!=100 || b.screen->titleData()!=data || track.origin()!=epoch ||
         b.layer.element().Opacity()!=1) return 262;
     right.start.Width(320);
     if (paint(right,b,0) || viewport.Opacity()!=0) return 263;
     right.start.Width(200);
-    if (!paint(right,b,0) || viewport.Opacity()!=1 || b.screens[0]->titleData()!=data ||
+    if (!paint(right,b,0) || viewport.Opacity()!=1 || b.screen->titleData()!=data ||
         track.origin()!=epoch) return 264;
     a.clear();
     if (!paint(right,b,0) || track.logical().Offset().x!=0 || track.origin()!=epoch) return 265;
+    ++request;
     value={taskbar_ipc::Mode::mosaic,L"深圳跨屏点阵长文字滚动测试",L""};
-    if (!paint(right,b,0) || !b.screens[0]->dotTrack().scrolling()) return 266;
-    auto dot=b.screens[0]->dotIdentity();
+    if (!paint(right,b,0) || !b.screen->dotTrack().scrolling()) return 266;
+    auto dot=b.screen->dotIdentity();
     right.start.Width(210);
-    if (!paint(right,b,0) || b.screens[0]->dotIdentity()!=dot ||
-        b.screens[0]->dotTrack().origin()!=epoch) return 267;
+    if (!paint(right,b,0) || b.screen->dotIdentity()!=dot ||
+        b.screen->dotTrack().origin()!=epoch) return 267;
     b.clear();
     return Preview::GetElementChildVisual(right.root) || right.root.Children().Size()!=1?268:0;
 }
@@ -94,17 +96,13 @@ int testCompositionMixedTrack() {
     Fixture f(false);f.root.Children().Append(f.start);f.layoutAt(320);
     Host host;if (!host.ensure(f.root)) return 270;
     Screen screen(host.element());
-    taskbar::Band band;int a=0,b=0;
-    const taskbar::Section horizontal{0,0,84,48,1,false},vertical{0,0,88,48,1.5,true};
+    const taskbar::Section vertical{0,0,88,48,1.5,true};
     const auto epoch=Clock::now()-std::chrono::seconds(1);
-    band.publish(&a,{-1280,0},{horizontal});
-    auto plan=band.publish(&b,{0,0},{vertical});
-    const auto& s=plan.local.front();
-    if (!screen.draw(s,plan,{taskbar_ipc::Mode::normal,L"ABCDEFGHIJKLMNO",L"状态"},false,epoch) ||
-        screen.titleTrack().logical().Offset().y!=-84 ||
+    if (!screen.draw(vertical,{taskbar_ipc::Mode::normal,L"ABCDEFGHIJKLMNO",L"状态"},false,epoch) ||
+        screen.titleTrack().logical().Offset().y!=0 ||
         screen.titleTrack().element().Size().y!=88 || !screen.titleTrack().scrolling()) return 271;
-    if (!screen.draw(s,plan,{taskbar_ipc::Mode::mosaic,L"混合屏幕跨屏点阵",L""},false,epoch) ||
-        screen.dotTrack().logical().Offset().y!=-88 || !screen.dotTrack().scrolling() ||
+    if (!screen.draw(vertical,{taskbar_ipc::Mode::mosaic,L"混合屏幕跨屏点阵",L""},false,epoch) ||
+        screen.dotTrack().logical().Offset().y!=0 || !screen.dotTrack().scrolling() ||
         screen.dotTrack().origin()!=epoch) return 272;
     host.hide();screen.hide();
     if (screen.dotTrack().element().Opacity()!=0) return 273;
@@ -133,10 +131,10 @@ int testCompositionEmoji() {
     f.start.Width(200);f.root.Children().Append(f.start);f.layoutAt(320);
     taskbar::TaskbarState state;
     taskbar_ipc::Display value{taskbar_ipc::Mode::normal,L"😄",L""};
-    auto step=[&]{return state.render(f.root,taskbar::measure(f.root),value,0.1);};
+    auto step=[&]{return state.render(f.root,taskbar::measure(f.root),{value,{}, {1},1},true);};
     for(int i=0;i<5;++i) step();
-    if (!step() || state.screens.size()!=1) return 322;
-    auto& screen=*state.screens.front();
+    if (!step() || !state.screen) return 322;
+    auto& screen=*state.screen;
     auto data=screen.titleData();
     if (!data || data->plan.layers.size()<2 ||
         screen.titleTrack().element().Opacity()!=1 || screen.dotTrack().element().Opacity()!=0) return 323;
@@ -264,6 +262,9 @@ int testMosaicEmoji() {
     if (mosaic::encodeColored(L"❤️",13,false,true).data.size()!=14 ||
         mosaic::encodeColored(L"🇨🇳",13,false,true).data.size()!=14 ||
         mosaic::encodeColored(L"👨‍👩‍👧‍👦",13,false,true).data.size()!=14) return 347;
+    auto mixed=mosaic::rasterFor(L"A😄中",13,false,true);
+    if (mixed->accents.size()!=2) return 358;
+    for (unsigned i=0;i<2;++i) ++palette[mosaic::accent(mixed->accents[i],0,i,false).color];
     for (bool up:{false,true}) for (double scale:{1.0,1.25,1.5,2.0}) {
         auto r=mosaic::rasterFor(L"A😄中",13,up,true);
         auto layers=dotLayers(*r,scale,up);
@@ -304,7 +305,7 @@ int testMosaicEmoji() {
         original.GetAt(0).as<comp::CompositionSpriteShape>().FillBrush().as<comp::CompositionColorBrush>().Color().R!=0)
         return 356;
     if (!visual.configure(L"普通文字",13,1,false,true) ||
-        visual.element().Shapes().Size()!=1 || visual.identity()==identity) return 357;
+        visual.element().Shapes().Size()<2 || visual.identity()==identity) return 357;
     host.detach();return 0;
 }
 int testCompositionMosaic() {
@@ -339,7 +340,7 @@ int testCompositionMosaic() {
     MosaicVisual mosaic(root.Compositor());
     root.Children().InsertAtTop(mosaic.element());
     if (!mosaic.configure(L"深圳鬱龍 ABC",13,1,false,false) ||
-        mosaic.element().Shapes().Size()!=1 || mosaic.element().Size().y!=38 ||
+        mosaic.element().Shapes().Size()<2 || mosaic.element().Size().y!=38 ||
         mosaic.columns()==0 || f.root.Children().Size()!=1) return 235;
     auto shape=mosaic.element().Shapes().GetAt(0);
     if (!mosaic.configure(L"深圳鬱龍 ABC",13,1,false,false) ||
@@ -403,7 +404,7 @@ int testTaskbarLifecycle(bool dots) {
     host.Children().Append(tray);f.root.Children().Append(host);
     f.layoutAt(320);
     auto early=scan(f.root);
-    if (early.host || early.trays.size()!=1) return 280;
+    if (early.host!=host || early.trays.size()!=1) return 280;
     repeater.Name(L"TaskbarFrameRepeater");host.Children().Append(repeater);
     app.Name(L"TaskListButton");app.Width(40);app.HorizontalAlignment(HorizontalAlignment::Left);
     app.Margin({160,0,0,0});repeater.Children().Append(app);
@@ -412,20 +413,20 @@ int testTaskbarLifecycle(bool dots) {
     if (found.host!=host || initial.native.start || initial.native.task!=app ||
         !initial.native.structure || !initial.native.ready()) return 281;
     TaskbarState state;
-    const auto epoch=Band::Clock::now()-std::chrono::seconds(1);
+    const auto epoch=TaskbarState::Clock::now()-std::chrono::seconds(1);
     const auto value=dots?taskbar_ipc::Display{taskbar_ipc::Mode::mosaic,
         L"任务栏完全独立显示跨屏点阵滚动测试长文字无需开始按钮",L""}:
         taskbar_ipc::Display{taskbar_ipc::Mode::normal,
         L"Normal without StartButton, independent taskbar host and long desktop track",L"OK"};
-    auto step=[&] {f.layoutAt(320);return state.render(host,measure(host),value,0.1,epoch);};
+    auto step=[&] {f.layoutAt(320);return state.render(host,measure(host),{value,epoch,{1},1},true);};
     for (int i=0;i<5;++i) step();
     if (!step() || state.space.available!=std::vector<Interval>{{0,160},{200,280}} ||
-        state.plan.local.size()!=2 || host.Children().Size()!=2 ||
+        state.pending.size()!=2 || host.Children().Size()!=2 ||
         !taskbar_visual::Preview::GetElementChildVisual(host)) return 282;
     auto root=state.layer.element();
-    auto& track=dots?state.screens[0]->dotTrack():state.screens[0]->titleTrack();
+    auto& track=dots?state.screen->dotTrack():state.screen->titleTrack();
     auto first=track.element();
-    auto shape=state.screens[0]->dotIdentity();auto data=state.screens[0]->titleData();
+    auto shape=state.screen->dotIdentity();auto data=state.screen->titleData();
     if (!track.scrolling() || track.origin()!=epoch) return 283;
     // Start appears late, then both native buttons disappear; the structural
     // taskbar still owns its content and geometry.
@@ -437,16 +438,16 @@ int testTaskbarLifecycle(bool dots) {
     if (!step() || state.space.available!=std::vector<Interval>{{0,280}} ||
         !measure(host).native.ready() || measure(host).native.start ||
         measure(host).native.task || state.layer.element()!=root ||
-        (dots?state.screens[0]->dotIdentity()!=shape:state.screens[0]->titleData()!=data)) return 285;
+        (dots?state.screen->dotIdentity()!=shape:state.screen->titleData()!=data)) return 285;
     app.Visibility(Visibility::Visible);
-    if (!step() || state.plan.local.size()!=2 || track.origin()!=epoch ||
+    if (!step() || state.pending.size()!=2 || track.origin()!=epoch ||
         state.layer.element()!=root) return 286;
     // Full occlusion does not release the native host or mutate native XAML.
     Grid block;block.Name(L"SearchBox");block.Width(320);host.Children().Append(block);
     if (step() || root.Opacity()!=0) return 287;
     host.Children().RemoveAt(2);
     if (!step() || root.Opacity()!=1 || track.origin()!=epoch ||
-        (dots?state.screens[0]->dotIdentity()!=shape:state.screens[0]->titleData()!=data)) return 288;
+        (dots?state.screen->dotIdentity()!=shape:state.screen->titleData()!=data)) return 288;
     state.clear();state.clear();
     if (taskbar_visual::Preview::GetElementChildVisual(host) ||
         host.Children().Size()!=2 || repeater.Children().Size()!=2) return 289;
@@ -456,8 +457,8 @@ int testTaskbarLifecycle(bool dots) {
     replacement.Children().Append(newRepeater);
     f.root.Children().Clear();f.root.Children().Append(replacement);f.layoutAt(320);
     if (scan(f.root).host!=replacement || !measure(replacement).native.ready()) return 290;
-    bool shown=false;for (int i=0;i<5;++i) shown=state.render(replacement,measure(replacement),value,0.1,epoch);
-    if (!shown || state.layer.element()==root || state.plan.length!=320) return 291;
+    bool shown=false;for (int i=0;i<5;++i) shown=state.render(replacement,measure(replacement),{value,epoch,{1},1},true);
+    if (!shown || state.layer.element()==root || state.pending[0].length!=160) return 291;
     state.clear();
     return taskbar_visual::Preview::GetElementChildVisual(replacement)?292:0;
 }
@@ -479,11 +480,11 @@ int testTaskbarOccupancy() {
     const auto before=watcher::bounds(f.start,f.root);
     TaskbarState state;
     taskbar_ipc::Display value{taskbar_ipc::Mode::normal,L"Title",L"Info"};
-    auto step=[&]{f.layoutAt(320);return state.render(f.root,measure(f.root),value,0.1);};
+    auto step=[&]{f.layoutAt(320);return state.render(f.root,measure(f.root),{value,{}, {1},1},true);};
     for (int i=0;i<5;++i) step();
     if (!step() || state.space.available!=std::vector<Interval>{{0,100},{200,280}} ||
-        state.plan.length!=180 || state.plan.local[1].offset!=100 ||
-        state.screens[0]->titleTrack().scrolling() || f.root.Children().Size()!=4) return 294;
+        state.pending[0].length!=100 || state.pending[1].length!=80 ||
+        state.screen->titleTrack().scrolling() || f.root.Children().Size()!=4) return 294;
     auto root=state.layer.element();
     Grid widgets;widgets.Name(L"WidgetsButton");place(widgets,0,64);
     if (!step() || state.space.available!=std::vector<Interval>{{64,100},{200,280}} ||
@@ -519,24 +520,25 @@ int testTaskbarVertical() {
     auto arrange=[&]{f.root.Measure({48,320});f.root.Arrange({0,0,48,320});f.root.UpdateLayout();};
     arrange();
     TaskbarState state;
-    const auto epoch=Band::Clock::now()-std::chrono::seconds(2);
+    const auto epoch=TaskbarState::Clock::now()-std::chrono::seconds(2);
     taskbar_ipc::Display value{taskbar_ipc::Mode::normal,L"ABCDEFGHIJKLMNOPQRSTUVWXYZ",L"深圳"};
-    auto step=[&]{arrange();return state.render(f.root,measure(f.root),value,0.1,epoch);};
+    bool centered=true;
+    auto step=[&]{arrange();return state.render(f.root,measure(f.root),{value,epoch,{1},centered?1u:2u},centered);};
     for(int i=0;i<5;++i) step();
-    if (!step() || !state.vertical || state.plan.local.size()!=2 ||
+    if (!step() || !state.vertical || state.pending.size()!=2 ||
         state.space.available!=std::vector<Interval>{{0,120},{160,280}} ||
-        state.screens[1]->titleTrack().logical().Offset().y!=-120 ||
-        !state.screens[0]->titleTrack().scrolling()) return 301;
+        state.screen->titleTrack().logical().Offset().y!=0 ||
+        !state.screen->titleTrack().scrolling()) return 301;
     auto root=state.layer.element();
     value={taskbar_ipc::Mode::mosaic,L"深圳天气晴朗点阵垂直滚动测试",L""};
-    if (!step() || state.layer.element()!=root || !state.screens[0]->dotTrack().scrolling()) return 302;
-    const auto clip=state.screens[0]->dotTrack().element();
+    if (!step() || state.layer.element()!=root || !state.screen->dotTrack().scrolling()) return 302;
+    const auto clip=state.screen->dotTrack().element();
     if (clip.Size().x!=38 || clip.Offset().x!=5 || clip.Offset().y!=0 || clip.Size().y!=119 ||
-        state.screens[1]->dotTrack().logical().Offset().y!=-120) return 303;
-    app.Margin({0,0,0,0});
+        state.screen->dotTrack().logical().Offset().y!=0) return 303;
+    centered=false;app.Margin({0,0,0,0});
     if (!step() || state.space.available!=std::vector<Interval>{{40,280}} ||
-        state.screens[0]->dotTrack().element()!=clip || clip.Offset().y!=40 ||
-        state.screens[0]->dotTrack().origin()!=epoch) return 304;
+        state.screen->dotTrack().element()!=clip || clip.Offset().y!=40 ||
+        state.screen->dotTrack().origin()!=epoch) return 304;
     state.clear();
     return f.root.Children().Size()==2 && !taskbar_visual::Preview::GetElementChildVisual(f.root)?0:305;
 }
@@ -544,7 +546,7 @@ int testTaskbarDiscovery() {
     using namespace taskbar;
     Fixture f(false);f.root.Name(L"TaskbarFrame");
     Grid host,repeater;host.Name(L"RootGrid");f.root.Children().Append(host);f.layoutAt(320);
-    if (scan(f.root).host) return 306;
+    if (scan(f.root).host!=host || !measure(host).native.ready()) return 306;
     Retry retry;auto now=Retry::Clock::now();
     if (!retry.due(now)) return 307;
     retry.scanned(now,false);

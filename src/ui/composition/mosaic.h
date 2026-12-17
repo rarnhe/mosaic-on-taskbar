@@ -8,7 +8,8 @@ class MosaicVisual {
     comp::CompositionColorBrush brush{nullptr};
     std::shared_ptr<const mosaic::Raster> raster;
     double cachedScale=0;
-    bool cachedVertical=false;
+    bool cachedVertical=false,cachedLight=false;
+    unsigned cachedSeed=0;
 public:
     explicit MosaicVisual(comp::Compositor const& compositor) {
         visual=compositor.CreateShapeVisual();
@@ -32,7 +33,7 @@ public:
     size_t columns() const {return raster?raster->data.size():0;}
     double period() const {return cachedScale>0?columns()*mosaic::pitch/cachedScale:0;}
     bool configure(std::wstring const& text,unsigned rows,double scale,bool up,bool square,
-                   winrt::Windows::UI::Color color={255,255,255,255}) {
+                   winrt::Windows::UI::Color color={255,255,255,255},unsigned seed=0,bool light=false) {
         if (text.empty() || !rows || rows>32 || !std::isfinite(scale) || scale<=0) {
             visual.Opacity(0);
             return false;
@@ -41,10 +42,10 @@ public:
         if (!next || next->text!=text || next->rows!=rows || next->vertical!=up || next->square!=square)
             next=mosaic::rasterFor(text,rows,up,square);
         if (next->data.empty()) {visual.Opacity(0);return false;}
-        if (next!=raster || cachedScale!=scale || cachedVertical!=up) {
+        if (next!=raster || cachedScale!=scale || cachedVertical!=up || cachedSeed!=seed || cachedLight!=light) {
             auto compositor=visual.Compositor();
             std::vector<comp::CompositionSpriteShape> shapes;
-            for (auto const& layer:dotLayers(*next,scale,up)) {
+            for (auto const& layer:dotLayers(*next,scale,up,seed,light)) {
                 auto nextShape=compositor.CreateSpriteShape(compositionGeometry(compositor,layer.path));
                 auto fill=brush;
                 if (layer.color) fill=compositor.CreateColorBrush({255,
@@ -57,7 +58,7 @@ public:
             for (auto const& nextShape:shapes) visual.Shapes().Append(nextShape);
             shape=shapes.front();
             raster=std::move(next);
-            cachedScale=scale;cachedVertical=up;
+            cachedScale=scale;cachedVertical=up;cachedSeed=seed;cachedLight=light;
         }
         if (brush.Color()!=color) brush.Color(color);
         const float length=static_cast<float>(period());

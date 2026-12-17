@@ -2,7 +2,7 @@
 #include "track.h"
 #include "normal.h"
 #include "mosaic.h"
-#include "../taskbar/band.h"
+#include "../taskbar/region.h"
 
 namespace taskbar_visual {
 class Screen {
@@ -29,43 +29,37 @@ public:
     Track const& dotTrack() const {return mosaicTrack;}
     auto titleData() const {return title.data();}
     auto dotIdentity() const {return dots.identity();}
-    bool draw(taskbar::Slice const& slice,taskbar::Plan const& plan,taskbar_ipc::Display const& value,
-              bool light,Clock::time_point epoch) {
-        auto area=slice.area;
+    bool draw(taskbar::Section const& area,taskbar_ipc::Display const& value,
+              bool light,Clock::time_point epoch,unsigned seed=1) {
         auto box=layout::flow(area.box(),area.vertical);
         const bool up=area.vertical;
         if (value.mode==taskbar_ipc::Mode::mosaic) {
             first.hide();second.hide();
             const unsigned rows=area.rows(),count=area.columns();
-            if (!rows || !count || !dots.configure(value.title,rows,area.scale,up,plan.squareDots())) {
+            if (!rows || !count || !dots.configure(value.title,rows,area.scale,up,false,light?winrt::Windows::UI::Color{255,0,0,0}:winrt::Windows::UI::Color{255,255,255,255},seed,light)) {
                 mosaicTrack.hide();return false;
             }
             if (oldDots!=dots.identity()) {mosaicTrack.bind(dots.element(),dots.copy());oldDots=dots.identity();}
             const double thickness=mosaic::extent(rows)/area.scale;
             box.y+=std::floor((std::floor(box.height*area.scale+1e-6)-mosaic::extent(rows))/2)/area.scale;
             box.height=thickness;box.width=mosaic::extent(count)/area.scale;
-            const auto offset=plan.dotOffset(slice)*mosaic::pitch/area.scale;
-            const auto total=plan.squareDots()?plan.cells*(rows+1)*mosaic::pitch/area.scale:
-                mosaic::extent(plan.columns)/area.scale;
             const auto length=mosaic::extent(static_cast<unsigned>(dots.columns()-1))/area.scale;
             auto loop=motion::Loop::dots(dots.period(),static_cast<int32_t>(dots.columns()));
-            if (plan.squareDots()) loop.seconds=double(dots.columns()/(rows+1))*(plan.rows+1)*0.1;
-            return mosaicTrack.draw(layout::flow(box,up),up,offset,total,
-                plan.squareDots()?dots.period():length,loop,epoch);
+            return mosaicTrack.draw(layout::flow(box,up),up,0,box.width,length,loop,epoch);
         }
         mosaicTrack.hide();
         if (value.mode!=taskbar_ipc::Mode::normal && value.mode!=taskbar_ipc::Mode::nativeText) {
             first.hide();second.hide();return false;
         }
-        title.configure(value.title,true,light,up,plan.mixedAxes);
-        message.configure(value.message,false,light,up,plan.mixedAxes);
+        title.configure(value.title,true,light,up,false);
+        message.configure(value.message,false,light,up,false);
         const auto a=up?title.width():title.height(),b=up?message.width():message.height();
         if (a+b>box.height || a+b<=0) {first.hide();second.hide();return false;}
         box.y+=(box.height-a-b)/2;
         box.height=a;
-        const bool one=row(title,first,oldTitle,box,up,slice.offset,plan.length,epoch);
+        const bool one=row(title,first,oldTitle,box,up,0,area.length,epoch);
         box.y+=a;box.height=b;
-        const bool two=row(message,second,oldMessage,box,up,slice.offset,plan.length,epoch);
+        const bool two=row(message,second,oldMessage,box,up,0,area.length,epoch);
         return one && two;
     }
 };

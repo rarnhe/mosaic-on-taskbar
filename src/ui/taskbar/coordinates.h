@@ -1,6 +1,6 @@
 #pragma once
 #include "tree.h"
-#include "band.h"
+#include "region.h"
 #include "../../interface/transport.h"
 #include <winrt/Windows.UI.Xaml.Automation.Peers.h>
 #include <mutex>
@@ -72,7 +72,7 @@ inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& it
         HWND hwnd=nullptr;
         while ((hwnd=FindWindowExW(nullptr,hwnd,cls,nullptr))) {
             DWORD pid{};
-            auto tid=GetWindowThreadProcessId(hwnd,&pid);
+            GetWindowThreadProcessId(hwnd,&pid);
             RECT r{};POINT origin{};
             if (pid!=GetCurrentProcessId() || !IsWindowVisible(hwnd) ||
                 !GetClientRect(hwnd,&r) || !ClientToScreen(hwnd,&origin)) continue;
@@ -87,7 +87,7 @@ inline std::optional<Mapping> locate(Grid const& host,FrameworkElement const& it
                 m.x=anchor->x-local.x*scale; m.y=anchor->y-local.y*scale;
             } else {
                 // Without an anchor only a unique full-client match is safe.
-                if (!full || tid!=GetCurrentThreadId()) continue;
+                if (!full) continue;
             }
             if (match) ambiguous=true;
             match=m;

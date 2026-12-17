@@ -13,7 +13,11 @@ COPYDATASTRUCT.dwData = 0x3242544D（MTB2）；cbData 为整个字节数组长�
 | 4 | uint32 | 头部之后的载荷字节数 |
 | 8 | bytes | 类型专用载荷 |
 
-Clear 载荷为空。Normal/Mosaic 载荷依次为 title 和 message，每个字段由 uint16 UTF-16 单元数及对应 UTF-16LE 单元组成，无结尾 NUL。每字段最多 512 单元；禁止控制字符、非法代理对、Mosaic 非空 message。未知类型/版本、超长、截断、长度不符全部拒绝，现有内容与 epoch 不变。同一有效 Display 重复发送不会重置 epoch。保留历史单文字和双字段接收方式；新发送器使用 sendPacket。CLI 规则不变。
+Clear 载荷为空。Normal/Mosaic 载荷依次为 title 和 message，每个字段由 uint16 UTF-16 单元数及对应 UTF-16LE 单元组成，无结尾 NUL。每字段最多 512 单元；禁止控制字符、非法代理对、Mosaic 非空 message。未知类型/版本、超长、截断、长度不符全部拒绝，现有内容与 epoch 不变。每次成功接收都更新 request 和 epoch，包括重复文本。旧消息和直接 MTB2 消息仍然可用，接收时采集前台窗口。
+
+## 区域选择
+
+Launcher 在启动接收器之前采集目标。显示使用 sendRouted，清屏沿用 MTB2。路由封装的 dwData 为 0x3152544D（MTR1），小端序，依次写入 uint32 区域编号、int32 显示器左边界、int32 上边界和完整非空 MTB2 文字包。区域编号为 0 时按前台窗口选择屏幕并随机选择本地可用区。正整数指定区域，命令行可用 --region N。每个任务栏按居中两区、居左一区注册，被遮挡的区仍占编号。已选目标随宿主和区域位置保持，前序屏幕注销导致编号变化时不会转移到其他宿主。
 
 ## Sprite：为未来保留类型，不接受尚未实现的载荷
 

@@ -1,5 +1,5 @@
 #pragma once
-#include "color.h"
+#include "endpoints.h"
 #include <windows.h>
 #include <dwrite.h>
 #include <dwrite_2.h>
@@ -180,11 +180,13 @@ inline size_t glyphEnd(std::wstring_view text,size_t i,uint32_t first) {
     }
     return i;
 }
-inline ColoredColumns encodeColored(std::wstring_view text,unsigned lines,bool vertical=false,bool square=false) {
+inline ColoredColumns encodeColored(std::wstring_view text,unsigned lines,bool vertical=false,bool square=false,
+                                    std::vector<Candidates>* accents=nullptr) {
     if (text.empty() || !lines || lines>32) return {};
     winrt::com_ptr<AlphaRaster> raster;
     raster.attach(new AlphaRaster);
     std::unordered_map<std::wstring,Glyph> glyphs;
+    std::unordered_map<std::wstring,Candidates> cache;
     ColoredColumns result;
     for (size_t i=0;i<text.size();) {
         const size_t start=i;
@@ -196,6 +198,17 @@ inline ColoredColumns encodeColored(std::wstring_view text,unsigned lines,bool v
             auto glyph=raster->glyph(it->first,lines,han(c));
             if (square || vertical) glyph=squareGlyph(glyph,lines);
             it->second=std::move(glyph);
+        }
+        if (accents && it->second.colors.empty() && (c<0x1f000 || c>=0x20000) && it->first.find(L'\ufe0f')==std::wstring::npos) {
+            auto [entry,fresh]=cache.try_emplace(it->first);
+            if (fresh) entry->second=endpoints(it->second.data,lines);
+            if (!entry->second.empty()) {
+                auto& points=accents->emplace_back(entry->second);
+                for (auto& pt:points) {
+                    if (vertical) std::swap(pt.x,pt.y);
+                    pt.x+=static_cast<unsigned>(result.data.size()+(result.data.empty()?0:1));
+                }
+            }
         }
         appendColored(result,it->second,lines,vertical);
     }

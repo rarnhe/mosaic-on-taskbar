@@ -35,11 +35,15 @@ inline winrt::com_ptr<ID2D1PathGeometry> dotGeometry(mosaic::Columns const& data
     });
 }
 struct DotLayer {mosaic::DotColor color;winrt::com_ptr<ID2D1PathGeometry> path;};
-inline std::vector<DotLayer> dotLayers(mosaic::Raster const& raster,double scale,bool vertical) {
+inline std::vector<DotLayer> dotLayers(mosaic::Raster const& raster,double scale,bool vertical,
+                                       unsigned seed=0,bool light=false) {
     if (!raster.rows || raster.rows>32) throw winrt::hresult_invalid_argument();
     auto foreground=raster.data;
     std::map<mosaic::DotColor,std::vector<mosaic::ColoredDot>> groups;
-    for (auto const& dot:raster.colors) {
+    auto colors=raster.colors;
+    for (unsigned i=0;i<raster.accents.size();++i)
+        colors.push_back(mosaic::accent(raster.accents[i],seed,i,light));
+    for (auto const& dot:colors) {
         if (!dot.color || dot.along>=foreground.size() || dot.cross>=raster.rows ||
             !(foreground[dot.along]&(mosaic::Column{1}<<dot.cross))) continue;
         foreground[dot.along]&=~(mosaic::Column{1}<<dot.cross);

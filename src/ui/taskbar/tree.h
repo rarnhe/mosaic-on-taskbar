@@ -69,7 +69,11 @@ inline void discover(DependencyObject const& node,ScanResult& result,unsigned de
             if (path.grid) return;
         }
         if (!repeater && !start && !app)
-            if (auto g=e.try_as<Grid>()) path.consider(g);
+            if (auto g=e.try_as<Grid>()) {
+                path.consider(g);
+                if (!result.host && path.inFrame && name==L"RootGrid" && path.grid==g)
+                    result.host=g;
+            }
     }
     watcher::children(node,[&](auto const& c){discover(c,result,depth+1,path);});
 }
@@ -77,6 +81,7 @@ inline ScanResult scan(DependencyObject const& node) {
     ScanResult result;discover(node,result,0);return result;
 }
 struct Occupancy {
+    std::vector<layout::Box> group;
     std::vector<layout::Box> boxes;
     FrameworkElement start{nullptr},task{nullptr};
     unsigned budget=4096;
@@ -97,7 +102,7 @@ inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out
     if (e.Visibility()!=Visibility::Visible) return;
     const auto type=winrt::get_class_name(e);
     if (name==L"TaskbarFrameRepeater") {inRepeater=true;out.structure=true;}
-    if (frame(type,name)) out.structure=true;
+    if (frame(type,name) || (e==host && name==L"RootGrid")) out.structure=true;
     if (e==host || frame(type,name) || name==L"TaskbarFrameRepeater") return descend();
 
     const auto id=Automation::AutomationProperties::GetAutomationId(e);
@@ -116,6 +121,7 @@ inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out
     const bool full=host.ActualHeight()>host.ActualWidth() ?
         b.height>=host.ActualHeight()-0.5 : b.width>=host.ActualWidth()-0.5;
     if (tray && full) return descend();
+    if (start || (!full && !widget && !tray && (task || (button && inRepeater) || name==L"SearchBox"))) out.group.push_back(b);
     if (start) out.start=e;
     else if (!widget && !tray && !full && !out.task && (task || (button && inRepeater))) out.task=e;
 

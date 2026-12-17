@@ -60,13 +60,13 @@ private:
     event_token tickToken{}, layoutToken{}, unloadToken{}, loadToken{};
     taskbar::TaskbarState state;
     using Clock=std::chrono::steady_clock;
-    Clock::time_point retryAfter{},lastFrame{};
+    Clock::time_point retryAfter{};
     bool running=false,suspended=false,changing=false;
     std::wstring lastStatus;
     void pause() { timer.Stop(); running=false; }
     void resetLayout() {
         pause();state.clear();taskbar::trays.update(this,{});
-        lastFrame={};retryAfter={};lastStatus.clear();
+        retryAfter={};lastStatus.clear();
     }
     void layoutChanged() { if (!changing && !suspended) start(); }
     void tick() {
@@ -85,16 +85,13 @@ private:
         const auto view=taskbar::measure(host);
         const bool primary=view.primary();
         auto frame=owner->frame();
-        const double dt=lastFrame==Clock::time_point{}?0:(std::min)(0.25,std::chrono::duration<double>(now-lastFrame).count());
-        lastFrame=now;
-        const bool located=primary || view.map.has_value();
-        if (!located) {
-            state.hide();
-            state.space={};
-            state.status=L"waiting for desktop position";
-        }
+        DWORD alignment=1,bytes=sizeof(alignment);
+        const auto result=RegGetValueW(HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+            L"TaskbarAl",RRF_RT_REG_DWORD,nullptr,&alignment,&bytes);
+        const bool centered=result!=ERROR_SUCCESS || alignment!=0;
         const auto mode=frame.content.mode;
-        const bool shown=located && state.render(host,view,std::move(frame.content),dt,frame.epoch);
+        const bool shown=state.render(host,view,frame,centered);
         std::wostringstream line;
         line<<L"Taskbar "<<(primary?L"primary":view.map?L"secondary":L"local")
             <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
@@ -104,9 +101,10 @@ private:
             <<L" visible="<<shown<<L" status="<<state.status;
         const auto origin=view.origin();
         line<<L" origin=("<<origin.first<<L","<<origin.second<<L")"
-            <<L" totalDip="<<state.plan.length<<L" columns="<<state.plan.columns;
-        for (auto const& slice:state.plan.local)
-            line<<L" range="<<slice.area.along<<L"+"<<slice.area.length<<L" offset="<<slice.offset<<L" dotOffset="<<state.plan.dotOffset(slice);
+            <<L" firstRegion="<<state.choice.first<<L" selected="<<state.choice.selected
+            <<L" requested="<<frame.target.region<<L" request="<<frame.request;
+        for (auto const& area:state.pending)
+            line<<L" range="<<area.along<<L"+"<<area.length;
         auto status=line.str();
         if (status!=lastStatus) {lastStatus=status;Log(status);}
     }

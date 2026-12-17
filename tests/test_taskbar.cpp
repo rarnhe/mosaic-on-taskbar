@@ -1,4 +1,5 @@
-#include "../src/ui/taskbar/band.h"
+#include "../src/ui/taskbar/region.h"
+#include "../src/ui/mosaic/endpoints.h"
 #include "../src/ui/taskbar/intervals.h"
 #include "../src/ui/mosaic/sampling.h"
 #include "../src/ui/composition/motion.h"
@@ -11,43 +12,50 @@ int main(int argc, char** argv) {
     const std::string_view scenario=argc==2?argv[1]:"";
     if (scenario=="mixed") {
         using namespace taskbar;
-        Band desktop;
-        int a=0,b=0;
         const Section low{0,0,84,48,1,false},high{0,0,88,48,1.5,true};
         if (low.rows()!=13 || high.rows()!=21 || low.columns()!=28 || high.columns()!=44) return 100;
-        desktop.publish(&a,{-1920,0},{low});
-        auto right=desktop.publish(&b,{0,0},{high});
-        if (!right.mixedAxes || !right.mixedRows || right.cells!=4 ||
-            right.dotOffset(right.local.at(0))!=44 || right.local[0].offset!=84) return 101;
+        if (high.box().height!=88 || high.box().width!=48) return 101;
         auto narrow=low;narrow.length=1;
-        if (narrow.columns()!=0) return 102;
-        auto same=desktop.publish(&b,{0,0},{narrow,low});
-        if (same.squareDots() || same.columns!=56 || same.dotOffset(same.local.at(1))!=28) return 103;
+        return narrow.columns()==0?0:102;
+    }
+    if (scenario=="accents") {
+        using namespace mosaic;
+        auto line=endpoints({4,4,4,4,4},5);
+        if (line.size()!=2 || line[0].x!=0 || line[1].x!=4 || line[0].y!=2) return 103;
+        if (!endpoints({0,0},5).empty() || endpoints({7,5,7},3).empty()) return 104;
+        for (unsigned i=0;i<128;++i) {
+            auto a=accent(line,i,0,false),b=accent(line,i,0,true);
+            if (a.along!=b.along || a.cross!=2 || a.color==b.color ||
+                a.color!=accent(line,i,0,false).color) return 105;
+        }
         return 0;
     }
-    if (scenario=="band") {
+    if (scenario=="regions") {
         using namespace taskbar;
-        Band group;
-        int a=0,b=1,c=2;
-        auto now=Band::Clock::now();
-        std::vector<Section> left{{0,0,30,48,1,false},{96,0,60,48,1,false}};
-        std::vector<Section> center{{40,0,120,48,1.5,false}};
-        std::vector<Section> right{{100,0,90,48,1,true}};
-        group.publish(&b,{0,0},center,now);
-        group.publish(&c,{1920,-100},right,now);
-        auto l=group.publish(&a,{-1920,300},left,now);
-        auto m=group.publish(&b,{0,0},center,now);
-        auto r=group.publish(&c,{1920,-100},right,now);
-        if (l.length!=300 || l.local.size()!=2 || l.local[1].offset!=30 ||
-            m.local[0].offset!=90 || r.local[0].offset!=210 || r.columns!=120 ||
-            m.local[0].column!=30 || r.local[0].column!=90 || r.rows!=13) return 94;
-        if (r.local[0].area.box().y!=100 || r.local[0].area.box().height!=90) return 95;
-        int extra=0;
-        if (!group.publish(&extra,{0,0},center,now).local.empty()) return 96;
+        Box bar{0,0,300,48};
+        std::vector<Box> buttons{{90,0,40,48},{138,0,40,48}};
+        auto free=subtract(bar,{{0,0,30,48},buttons[0],buttons[1],{260,0,40,48}},false);
+        if (slotsFor(free,bar,buttons,false,true)!=std::vector<Interval>{{30,90},{178,260}} ||
+            slotsFor(free,bar,buttons,false,false)!=std::vector<Interval>{{178,260}}) return 94;
+        Registry group;
+        int a=0,b=0;
+        Origin left{-1080,-100},right{0,0};
+        Route route{1,right,0,1,false};
+        if (group.publish(&a,left,{true,true},route).selected) return 95;
+        if (group.publish(&b,right,{true,true},route).selected!=4) return 96;
+        if (group.publish(&b,right,{true,false},route).selected!=4) return 97;
         group.remove(&a);
-        auto moved=group.publish(&c,{0,-960},right,now);
-        if (moved.local[0].offset!=0 || moved.length!=210) return 97;
-        if (group.publish(&b,{0,0},center,now+std::chrono::seconds(3)).length!=120) return 98;
+        if (group.publish(&b,right,{true,true},route).selected!=2) return 98;
+        route={2,left,0,0,false};
+        if (group.publish(&a,left,{false,true},route).selected!=2) return 99;
+        route={3,left,3,0,false};
+        if (group.publish(&b,right,{true,true},route).selected!=3) return 106;
+        group.remove(&a);
+        if (group.publish(&b,right,{true,true},route).selected!=1) return 107;
+        group.remove(&b);
+        route={4,left,0,0,true};
+        if (group.publish(&a,std::nullopt,{true},route).selected!=1 ||
+            group.publish(&b,std::nullopt,{true},route).first!=2) return 108;
         return 0;
     }
     if (scenario=="free-space") {
