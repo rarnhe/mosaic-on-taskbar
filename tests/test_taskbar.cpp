@@ -1,4 +1,4 @@
-#include "../src/ui/taskbar/region.h"
+#include "../src/ui/taskbar/match.h"
 #include "../src/ui/mosaic/endpoints.h"
 #include "../src/ui/taskbar/intervals.h"
 #include "../src/ui/mosaic/sampling.h"
@@ -28,6 +28,71 @@ int main(int argc, char** argv) {
             if (a.along!=b.along || a.cross!=2 || a.color==b.color ||
                 a.color!=accent(line,i,0,false).color) return 105;
         }
+        return 0;
+    }
+    if (scenario=="three-screens") {
+        using namespace taskbar;
+        // Native enumeration order C, B, A. All three can share a UI thread.
+        std::vector<Box> monitors{{0,0,1920,1080},{-1920,0,1920,1080},{-3000,0,1080,1920}};
+        std::vector<Bar> bars{{3,30,{0,1032,1920,48},true,true},
+                              {2,20,{-1920,1032,1920,48},false,true},
+                              {1,10,{-3000,1872,1080,48},false,true}};
+        auto order=readingOrder(monitors);
+        for (unsigned i=0;i<order.size();++i) bars[order[i]].index=i;
+        for (auto const& b:bars) {
+            Evidence e;
+            e.host={0,0,b.client.width,48};
+            // Clipped buttons differ by more than the precise layout tolerance.
+            e.anchors={{{b.client.x+320,b.client.y+4,44,40},{318,0,48,48}},
+                       {{b.client.x+389,b.client.y+6,38,36},{384,0,48,48}}};
+            auto match=identify(bars,e);
+            if (!match.bar || match.votes!=2 || match.bar->window!=b.window ||
+                firstRegion(match.bar->index,true)!=b.window*2-1 ||
+                firstRegion(match.bar->index,false)!=b.window) return 111;
+            auto host=preciseHost(*match.bar,e);
+            if (!host || host->x!=b.client.x || host->y!=b.client.y) return 112;
+            e.host.width-=120;
+            if (preciseHost(*match.bar,e)) return 113;
+            e.anchors.clear();
+            auto cached=identify(bars,e,match.bar);
+            if (!cached.bar || cached.bar->window!=b.window) return 114;
+        }
+        // Primary C and the two secondaries are on distinct dispatchers.
+        Evidence e;e.host={0,0,1920,48};
+        bars[0].sameThread=false;
+        auto secondary=identify(bars,e);
+        if (!secondary.bar || secondary.bar->window!=2) return 115;
+        for (auto& b:bars) b.sameThread=b.primary;
+        auto primary=identify(bars,e);
+        if (!primary.bar || primary.bar->window!=3) return 116;
+        return 0;
+    }
+    if (scenario=="equal-bars") {
+        using namespace taskbar;
+        std::vector<Bar> bars{{2,20,{-1920,1032,1920,48},false,true,0},
+                              {3,30,{0,1032,1920,48},true,true,1}};
+        Evidence e;e.host={0,0,1536,38.4};e.scale=1.25;
+        if (identify(bars,e).bar) return 117;
+        e.anchors={{{-970,1034,40,42},{752,0,38,38}}};
+        auto left=identify(bars,e);
+        if (!left.bar || left.bar->window!=2) return 118;
+        e.anchors.push_back({{940,1034,40,42},{752,0,38,38}});
+        if (identify(bars,e).bar) return 119;
+        auto held=identify(bars,e,left.bar);
+        if (!held.bar || held.bar->window!=2) return 120;
+        e.window=3;
+        auto direct=identify(bars,e,left.bar);
+        if (!direct.bar || direct.bar->window!=3) return 121;
+        e.window=99;e.anchors.clear();
+        bars[0].monitor=40; // stale cached handle
+        if (identify(bars,e,left.bar).bar) return 122;
+        e.anchors={{{-12,1036,24,40},{0,0,24,40}}}; // center exactly x=0
+        auto edge=identify(bars,e);
+        if (!edge.bar || edge.bar->window!=3) return 123;
+        bars.push_back({4,50,{1920,1032,1920,48},false,true,2});
+        e.anchors={{{2460,1036,24,40},{0,0,24,40}}};
+        auto right=identify(bars,e);
+        if (!right.bar || right.bar->window!=4) return 124;
         return 0;
     }
     if (scenario=="regions") {

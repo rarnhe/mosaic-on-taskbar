@@ -58,7 +58,14 @@ int testCompositionTrack() {
     auto paint=[&](Fixture& f,taskbar::TaskbarState& state,double x) {
         f.layoutAt(320);
         auto view=taskbar::measure(f.root);
-        view.map=taskbar::Mapping{nullptr,{x,0,320,48},x,0,1,x==0,x==0?1u:0u};
+        // Simulate two equal taskbars without preassigning a Mapping to the Grid.
+        const std::vector<taskbar::Bar> bars{{1,10,{-320,0,320,48},false,true,0},
+                                             {2,20,{0,0,320,48},true,true,1}};
+        taskbar::Evidence e;
+        e.host={0,0,320,48};
+        if (!state.binding) e.anchors={{{x+160,4,40,40},{120,0,200,48}}};
+        view.barCount=2;
+        view.identity=taskbar::identify(bars,e,state.binding);
         return state.render(f.root,view,{{{},{},value},epoch,request},true);
     };
     for (int i=0;i<6;++i) {paint(right,b,0);paint(left,a,-320);}
@@ -80,6 +87,7 @@ int testCompositionTrack() {
     if (!paint(right,b,0) || viewport.Opacity()!=1 || b.screens[0]->titleData()!=data ||
         track.origin()!=epoch) return 264;
     a.clear();
+    if (a.binding || !b.binding || b.binding->window!=2) return 367;
     if (!paint(right,b,0) || track.element().Offset().x!=0 || track.origin()!=epoch) return 265;
     ++request;
     value={taskbar_ipc::Mode::mosaic,L"深圳跨屏点阵长文字滚动测试",L""};
@@ -90,6 +98,39 @@ int testCompositionTrack() {
         b.screens[0]->dotTrack().origin()!=epoch) return 267;
     b.clear();
     return Preview::GetElementChildVisual(right.root) || right.root.Children().Size()!=1?268:0;
+}
+int testThreeDisplays() {
+    using namespace taskbar;
+    std::vector<Bar> bars{{3,30,{0,1032,1920,48},true,true},
+                          {2,20,{-1920,1032,1920,48},false,true},
+                          {1,10,{-3000,1872,1080,48},false,true}};
+    auto order=readingOrder({{0,0,1920,1080},{-1920,0,1920,1080},{-3000,0,1080,1920}});
+    for (unsigned i=0;i<order.size();++i) bars[order[i]].index=i;
+    using taskbar_ipc::Mode;
+    taskbar_ipc::Frame frameData{{{Mode::normal,L"a",L"g"},{Mode::mosaic,L"z",L""},
+        {Mode::mosaic,L"v",L""},{Mode::mosaic,L"h",L""},
+        {Mode::mosaic,L"dd",L""},{Mode::mosaic,L"hh",L""}},TaskbarState::Clock::now(),1};
+    // Render into real XAML hosts, simulating only the desktop geometry.
+    for (auto const& b:bars) {
+        Fixture f(false);
+        f.start.HorizontalAlignment(HorizontalAlignment::Center);
+        f.root.Children().Append(f.start);f.layoutAt(320);
+        TaskbarState state;
+        bool shown=false;
+        for (int i=0;i<6;++i) {
+            auto view=measure(f.root);
+            view.barCount=3;
+            Evidence e;e.host=view.client;
+            if (!i) e.anchors={{{b.client.x+b.client.width/2-20,b.client.y+4,40,40},{136,4,48,40}}};
+            view.identity=identify(bars,e,state.binding);
+            shown=state.render(f.root,view,frameData,true);
+        }
+        if (!shown || state.visibleMask!=3 || state.first!=2*b.window-1) return 368;
+        if ((b.window==1)!=bool(state.screens[0]->titleData()) ||
+            !state.screens[1]->dotIdentity() || (b.window!=1 && !state.screens[0]->dotIdentity())) return 369;
+        state.clear();
+    }
+    return 0;
 }
 int testCompositionMixedTrack() {
     using namespace taskbar_visual;
@@ -357,6 +398,10 @@ int testCompositionHost() {
     using taskbar_visual::Host;
     using taskbar_visual::Preview;
     Fixture f(false),g(false);
+    const auto child=taskbar::islandWindow(f.island);
+    if (!child || taskbar::taskbarAncestor(child)!=f.window ||
+        taskbar::taskbarAncestor(taskbar::islandWindow(g.island))!=g.window) return 365;
+    if (taskbar::islandWindow(f.root)) return 366;
     f.root.Children().Append(f.start);f.layoutAt(320);
     const auto before=watcher::bounds(f.start,f.root);
     const auto count=f.root.Children().Size();
@@ -609,6 +654,7 @@ int main(int argc,char** argv) {
         const int result=scenario=="mosaic-emoji"?testMosaicEmoji():
                          scenario=="composition-emoji"?testCompositionEmoji():
                          scenario=="composition-track"?testCompositionTrack():
+                         scenario=="three-displays"?testThreeDisplays():
                          scenario=="composition-mixed-track"?testCompositionMixedTrack():
                          scenario=="composition-normal"?testCompositionNormal():
                          scenario=="composition-mosaic"?testCompositionMosaic():

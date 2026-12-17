@@ -6,7 +6,7 @@ namespace taskbar {
 // Only native taskbar layout is read. The hand-in visual owns all rendering.
 // Keep separate screens and cached geometry across temporary occlusion.
 struct TaskbarState {
-    HWND hwnd{};
+    std::optional<Bar> binding;
     taskbar_visual::Host layer;
     std::array<std::unique_ptr<taskbar_visual::Screen>,2> screens;
     Space space;
@@ -26,14 +26,15 @@ struct TaskbarState {
         for (auto& screen:screens) if (screen) screen->hide();
     }
     void clear() {
-        first=0;hide();screens={};layer.detach();hwnd=nullptr;space={};pending.clear();
+        first=0;hide();screens={};layer.detach();binding.reset();space={};pending.clear();
         samples=0;
     }
+    Surface inspect(Grid const& host,HWND island) {
+        return measure(host,island,layer.intact(host)?binding:std::nullopt);
+    }
     bool prepare(Grid const& host,Surface const& view,bool centered) {
-        if (view.map) {
-            if (hwnd && hwnd!=view.map->hwnd) clear();
-            hwnd=view.map->hwnd;
-        }
+        if (view.identity.bar && binding && !sameBar(*binding,*view.identity.bar)) clear();
+        if (view.barCount) binding=view.identity.bar;
         space={};
         auto wait=[&](const wchar_t* why){
             if (samples<4) {samples=0;pending.clear();}
@@ -74,7 +75,8 @@ struct TaskbarState {
     bool render(Grid const& host,Surface const& view,taskbar_ipc::Frame const& frame,bool centered) {
         if (!prepare(host,view,centered)) return false;
         first=0;
-        if (view.map) first=firstRegion(view.map->index,centered);
+        if (view.identity.bar) first=firstRegion(view.identity.bar->index,centered);
+        else if (view.map) first=firstRegion(view.map->index,centered);
         else if (view.barCount<=1) first=1;
         if (!first) {
             hide();status=L"waiting for physical taskbar identity";return false;

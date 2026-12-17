@@ -3,6 +3,7 @@ public:
     TaskbarWatch(FrameworkElement const& target,std::shared_ptr<bridge::Runtime> const& owner)
         : anchor(make_weak(target)), runtime(owner) {}
     weak_ref<FrameworkElement> anchor;
+    HWND island=nullptr;
 
     void listen(FrameworkElement const& target) {
         auto weak=weak_from_this();
@@ -22,7 +23,7 @@ public:
         });
         unloadToken=target.Unloaded([weak](auto const&, auto const&) {
             try { if (auto watch=weak.lock()) {
-                watch->suspended=true;
+                watch->suspended=true;watch->island=nullptr;
                 watch->resetLayout();
                 Log(L"Taskbar anchor unloaded");
             }} catch (...) { LogException(L"Taskbar anchor unload"); }
@@ -82,7 +83,7 @@ private:
             return;
         }
         auto host=element.try_as<Grid>();
-        const auto view=taskbar::measure(host);
+        const auto view=state.inspect(host,island);
         const bool primary=view.primary();
         auto frame=owner->frame();
         DWORD alignment=1,bytes=sizeof(alignment);
@@ -92,8 +93,11 @@ private:
         const bool centered=result!=ERROR_SUCCESS || alignment!=0;
         const bool shown=state.render(host,view,*frame,centered);
         std::wostringstream line;
-        line<<L"Taskbar "<<(primary?L"primary":view.map?L"secondary":L"local")
+        line<<L"Taskbar "<<(primary?L"primary":view.identity.bar?L"secondary":L"local")
             <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
+            <<L" hwnd="<<(view.identity.bar?view.identity.bar->window:0)
+            <<L" match="<<view.identity.method<<L" centers="<<view.identity.votes<<L"/"<<view.anchorCount
+            <<L" precise="<<view.precise
             <<L" start="<<bool(view.native.start)<<L" task="<<bool(view.native.task)
             <<L" occupied="<<state.space.occupied.size()<<L" gaps="<<state.space.available.size()
             <<L" visible="<<shown<<L" status="<<state.status;

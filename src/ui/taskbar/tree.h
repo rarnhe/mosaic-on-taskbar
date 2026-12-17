@@ -81,6 +81,7 @@ inline ScanResult scan(DependencyObject const& node) {
     ScanResult result;discover(node,result,0);return result;
 }
 struct Occupancy {
+    std::vector<FrameworkElement> probes;
     std::vector<layout::Box> group;
     std::vector<layout::Box> boxes;
     FrameworkElement start{nullptr},task{nullptr};
@@ -126,6 +127,8 @@ inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out
     if ((tray || widget) && full) return descend();
     if (!start && !tray && !widget && !e.IsHitTestVisible() && e.Opacity()==0) return;
     if (start || (!full && !widget && !tray && (task || (button && inRepeater) || name==L"SearchBox"))) out.group.push_back(b);
+    if (!full && !start && (task || tray || widget || (button && inRepeater) || name==L"SearchBox")
+        && out.probes.size()<6) out.probes.push_back(e);
     if (start) {out.start=e;out.startBox=b;}
     else if (!widget && !tray && !full && !out.task && (task || (button && inRepeater))) out.task=e;
 
@@ -157,5 +160,6 @@ struct Retry {
 struct Root {
     winrt::weak_ref<DependencyObject> node;
     Retry retry;
+    HWND island=nullptr;
 };
 }

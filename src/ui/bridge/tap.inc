@@ -17,16 +17,35 @@ struct Watcher:implements<Watcher,IVisualTreeServiceCallback,non_agile>{
             Windows::Foundation::IInspectable obj{nullptr};
             copy_from_abi(obj,raw.get());
             auto element=obj.try_as<FrameworkElement>();
+            HWND island=nullptr;
+            // Island roots are not FrameworkElements. Keep only the native
+            // handle and enqueue the content on its own dispatcher.
+            if (!element && (rootEvent || type.ends_with(L"DesktopWindowXamlSource"))) {
+                if (auto source=obj.try_as<Hosting::DesktopWindowXamlSource>()) {
+                    island=taskbar::islandWindow(source);
+                    element=source.Content().try_as<FrameworkElement>();
+                }
+            }
             if (!element) return S_OK;
+            // The source can be announced before it has Content. A later
+            // frame Add may carry its native source as the diagnostic parent.
+            if (!island && relation.Parent && taskbar::frame(type,name)) {
+                com_ptr<::IInspectable> parent;
+                if (SUCCEEDED(diag->GetIInspectableFromHandle(relation.Parent,parent.put())) && parent) {
+                    Windows::Foundation::IInspectable candidateSource{nullptr};
+                    copy_from_abi(candidateSource,parent.get());
+                    island=taskbar::islandWindow(candidateSource);
+                }
+            }
             auto dispatcher=element.Dispatcher();
             if (dispatcher.HasThreadAccess()) {
-                ObserveElement(element,candidate,rootEvent,runtime);
+                ObserveElement(element,candidate,rootEvent,runtime,island);
             } else {
                 dispatcher.RunAsync(Windows::UI::Core::CoreDispatcherPriority::Normal,
-                    [weak=make_weak(element),owner=owner,candidate,rootEvent] {
+                    [weak=make_weak(element),owner=owner,candidate,rootEvent,island] {
                         try {
                             if (auto active=owner.lock(); active && !active->stopping())
-                                if (auto target=weak.get()) ObserveElement(target,candidate,rootEvent,active);
+                                if (auto target=weak.get()) ObserveElement(target,candidate,rootEvent,active,island);
                         } catch (...) { LogException(L"Observe dispatched layout"); }
                     });
             }
