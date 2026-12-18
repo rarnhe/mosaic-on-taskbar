@@ -19,17 +19,12 @@ struct NativeStart {
     Bar bar;
     layout::Box screen;
 };
-struct PointerHit {
-    uintptr_t window=0;
-    double screenX=0,screenY=0,localX=0,localY=0;
-};
 struct Evidence {
     uintptr_t window=0;
     std::vector<Anchor> anchors;
     layout::Box host{},island{};
     double scale=1;
     std::optional<layout::Box> start;
-    PointerHit hit;
     uintptr_t bridge=0;
 };
 struct Match {
@@ -93,19 +88,6 @@ inline Match nativeStartMatch(std::vector<Bar> const& bars,Evidence const& e,
         only=&b;
     }
     if (only) return {*only,direct?L"start-hwnd":L"native-start"};
-    return {};
-}
-inline Match pointerMatch(std::vector<Bar> const& bars,Evidence const& e) {
-    auto const& h=e.hit;
-    if (!h.window || h.localX<0 || h.localY<0 ||
-        h.localX>=e.host.width || h.localY>=e.host.height) return {};
-    for (auto const& b:bars) {
-        auto c=b.client;
-        if (b.window==h.window && sizeMatches(c,e.host,e.scale,1) &&
-            h.screenX>=c.x && h.screenX<c.x+c.width && h.screenY>=c.y && h.screenY<c.y+c.height &&
-            std::abs(c.x+h.localX*e.scale-h.screenX)<=3 &&
-            std::abs(c.y+h.localY*e.scale-h.screenY)<=3) return {b,L"pointer-hwnd"};
-    }
     return {};
 }
 inline Match identify(std::vector<Bar> const& bars,Evidence const& e,

@@ -1,6 +1,6 @@
 #pragma once
 #include "../geometry/outline.h"
-#include "../../interface/transport.h"
+#include "../interface/transport.h"
 #include <memory>
 
 namespace taskbar_visual {

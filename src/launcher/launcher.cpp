@@ -1,5 +1,7 @@
+#ifdef TASKBAR_DIAGNOS
 #include "../diagnostics/diagnostics.h"
-#include "../ui/bridge/identity.h"
+#endif
+#include "../bridge/identity.h"
 #include "arguments.h"
 #include <filesystem>
 #include <iostream>
@@ -15,10 +17,12 @@ int startTaskbar() {
         wchar_t exe[32768]{};
         if(!GetModuleFileNameW(nullptr,exe,32768))return 3;
         auto dir=std::filesystem::path(exe).parent_path();
-        auto dll=dir/L"MosaicTaskbarBridge.dll";
+        auto dll=dir/LibraryName;
+#ifdef TASKBAR_DIAGNOS
         if(!diagnostics::append(dir,diagnostics::eventFile,L"Launcher: Explorer PID="+std::to_wstring(pid)))std::wcerr<<L"Cannot write diagnostic log\n";
         std::wcout<<L"Log: "<<(dir/diagnostics::eventFile).wstring()<<L"\nTree: "<<(dir/diagnostics::treeFile).wstring()<<L"\n";
-        if(!std::filesystem::exists(dll)){std::wcerr<<L"Missing MosaicTaskbarBridge.dll\n";return 4;}
+#endif
+        if(!std::filesystem::exists(dll)){std::wcerr<<L"Missing "<<LibraryName<<L"\n";return 4;}
         auto module=LoadLibraryExW(L"Windows.UI.Xaml.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
         if(!module)return 5;
         using Init=HRESULT(WINAPI*)(LPCWSTR,DWORD,LPCWSTR,LPCWSTR,CLSID,LPCWSTR);
@@ -32,7 +36,9 @@ int startTaskbar() {
         for(int i=1;i<=20;++i){
             auto endpoint=L"VisualDiagConnection"+std::to_wstring(i);
             hr=init(endpoint.c_str(),pid,xaml.c_str(),dll.c_str(),TapId,L"");
+#ifdef TASKBAR_DIAGNOS
             diagnostics::append(dir,diagnostics::eventFile,endpoint+L" HRESULT="+diagnostics::hr(hr));
+#endif
             if(SUCCEEDED(hr))++connected;
             // Other names may refer to separate XAML diagnostic endpoints.
             // Keep the search bounded; log every result, not just the first success.
@@ -40,6 +46,7 @@ int startTaskbar() {
         std::wcout<<L"Last endpoint HRESULT: 0x"<<std::hex<<static_cast<unsigned>(hr)<<L"\n";
         std::wcout<<L"Successful endpoints: "<<std::dec<<connected<<L"/20 (not proof of target discovery)\n";
         return connected?0:8;
+#ifdef TASKBAR_DIAGNOS
     }catch(winrt::hresult_error const& e){diagnostics::append(diagnostics::directory(),diagnostics::eventFile,L"Launcher exception HRESULT="+diagnostics::hr(e.code())+L" "+e.message().c_str());return 9;}catch(...){diagnostics::append(diagnostics::directory(),diagnostics::eventFile,L"Launcher unknown exception");return 9;}
 }
 void reportEndpoint(taskbar_ipc::SendResult result,int startupCode) {
@@ -52,22 +59,27 @@ void reportEndpoint(taskbar_ipc::SendResult result,int startupCode) {
     diagnostics::append(dir,diagnostics::eventFile,std::wstring(L"Launcher endpoint: ")+status+
         L" Explorer PID="+std::to_wstring(pid)+L" startup exit="+std::to_wstring(startupCode));
 }
+#else
+    }catch(...){return 9;}
+}
+#endif
 int finish(taskbar_ipc::SendResult result,int startupCode,bool text) {
     using taskbar_ipc::SendResult;
+#ifdef TASKBAR_DIAGNOS
     reportEndpoint(result,startupCode);
+#endif
     switch (result) {
     case SendResult::accepted:
         std::wcout<<(text?L"Text accepted (visibility depends on layout).\n":L"MosaicTaskbar endpoint ready.\n");
         return 0;
     case SendResult::absent:
-        std::wcerr<<L"Bridge attachment returned success, but no MosaicTaskbar endpoint appeared within 5 seconds.\n"
-            <<L"Check Taskbar.log for CreateInstance, SetSite and receiver readiness.\n";
+        std::wcerr<<L"Bridge attachment returned success, but no MosaicTaskbar endpoint appeared within 5 seconds.\n";
         return 3;
     case SendResult::startupFailed:
-        std::wcerr<<L"MosaicTaskbar startup failed (exit "<<startupCode<<L"). Check Taskbar.log and the matching MosaicTaskbarBridge.dll.\n";
+        std::wcerr<<L"MosaicTaskbar startup failed (exit "<<startupCode<<L"). Check the matching "<<LibraryName<<L".\n";
         return 5;
     default:
-        std::wcerr<<L"Text rejected or receiver timed out. If Explorer still has an older MosaicTaskbarBridge.dll loaded, "
+        std::wcerr<<L"Text rejected or receiver timed out. If Explorer still has an older taskbar DLL loaded, "
             <<L"restart Windows Explorer manually in Task Manager, then retry.\n";
         return 4;
     }
@@ -84,7 +96,7 @@ int wmain(int argc,wchar_t** argv){
     }
     using namespace taskbar_ipc;
     if (command.action==Action::usage) {
-        std::wcerr << L"Usage: MosaicTaskbar.exe [--allow-elimination] [\"mosaic\" | \"Title\u00b7Message\" | \"\"] ...\nNo arguments clear the display; restart Explorer manually to replace the loaded DLL.\n";
+        std::wcerr << L"Usage: "<<argv[0]<<L" [\"mosaic\" | \"Title\u00b7Message\" | \"\"] ...\nNo arguments clear the display; restart Explorer manually to replace the loaded DLL.\n";
         return 2;
     }
     if (command.action==Action::invalid) {

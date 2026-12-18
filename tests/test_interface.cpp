@@ -1,5 +1,4 @@
-#include "../src/ui/bridge/runtime.h"
-#include "../src/interface/sprite.h"
+#include "../src/bridge/runtime.h"
 #include "../src/launcher/arguments.h"
 #include <initializer_list>
 #include <atomic>
@@ -31,11 +30,11 @@ int testLifecycle() {
     first->trackUi(20,expired,[&] { return countClose(unused,false); });
     expired.reset();
     first->forget(1,true);
-    if (first->stopping() || sendToProcess(pid,L"still active")!=SendResult::accepted) return 3;
+    if (first->stopping() || sendSlots(pid,{{Mode::normal,L"still active",L""}})!=SendResult::accepted) return 3;
     // The retired public removal message must not close the resident receiver.
     DWORD_PTR ack{};
     if (!SendMessageTimeoutW(findEndpoint(pid),WM_APP+49,0,0,SMTO_ABORTIFHUNG,1000,&ack) ||
-        first->stopping() || sendToProcess(pid,L"still active")!=SendResult::accepted) return 4;
+        first->stopping() || sendSlots(pid,{{Mode::normal,L"still active",L""}})!=SendResult::accepted) return 4;
     second->forget(2,true);
     if (!first->stopping() || first->trackUi(11,owner,[&]{return countClose(unused,false);}) ||
         !awaitRetirement(pid) || uiCalls!=2 || unused!=0) return 5;
@@ -59,17 +58,14 @@ int testProtocol() {
     }
     auto bytes=encodePacket(normal);
     auto wrongVersion=bytes;wrongVersion[0]=2;
-    auto reserved=bytes;reserved[2]=static_cast<uint8_t>(PacketKind::sprite);
     auto unknown=bytes;unknown[2]=255;
     auto tooMany=bytes;tooMany[8]=255;tooMany[9]=255;
     auto invalidUtf=encodePacket(Display{Mode::normal,L"x",L""});
     invalidUtf[10]=0;invalidUtf[11]=0xd8; // unpaired high surrogate
-    if (decodePacket(wrongVersion)||decodePacket(reserved)||decodePacket(unknown)||
+    if (decodePacket(wrongVersion)||decodePacket(unknown)||
         decodePacket(tooMany)||decodePacket(invalidUtf)||
         !encodePacket(Display{Mode::mosaic,L"x",L"y"}).empty()) return 63;
     TextState state;
-    COPYDATASTRUCT good{packetMessage,static_cast<DWORD>(bytes.size()),bytes.data()};
-    if (!state.receive(&good) || state.display()!=normal) return 64;
     std::vector<Display> items{normal,{},mosaic};
     auto batch=encodeSlots(items);
     COPYDATASTRUCT route{slotsMessage,static_cast<DWORD>(batch.size()),batch.data()};
@@ -84,40 +80,12 @@ int testProtocol() {
     if (decodeSlots(batch)) return 84;
     batch[0]=255;
     if (decodeSlots(batch)) return 85;
-    for (auto* bad:{&wrongVersion,&reserved,&unknown,&tooMany,&invalidUtf}) {
-        COPYDATASTRUCT packet{packetMessage,static_cast<DWORD>(bad->size()),bad->data()};
-        if (state.receive(&packet) || state.display()!=normal || state.frame()->epoch!=epoch) return 65;
-    }
-    wchar_t legacyText[]=L"旧消息";
-    COPYDATASTRUCT oldText{textMessage,sizeof(legacyText),legacyText};
-    if (!state.receive(&oldText) || state.display()!=Display{Mode::nativeText,L"旧消息",L""}) return 66;
-    wchar_t legacyDisplay[]={1,L'x',0,L'y',0};
-    COPYDATASTRUCT oldDisplay{displayMessage,sizeof(legacyDisplay),legacyDisplay};
-    if (!state.receive(&oldDisplay) || state.display()!=Display{Mode::normal,L"x",L"y"}) return 67;
-    return 0;
-}
-int testSprite() {
-    using namespace taskbar_ipc;
-    SpriteClip clip{64,16,true,{{0,0,16,16,100},{16,0,16,16,250},{32,0,16,16,50}}};
-    if (clip.duration()!=400 || clip.frameAt(0)!=0 || clip.frameAt(99)!=0 ||
-        clip.frameAt(100)!=1 || clip.frameAt(349)!=1 || clip.frameAt(350)!=2 ||
-        clip.frameAt(399)!=2 || clip.frameAt(400)!=0 || clip.frameAt(801)!=0) return 70;
-    clip.loop=false;
-    if (clip.frameAt(400)!=2 || clip.frameAt(UINT64_MAX)!=2) return 71;
-    auto bad=clip;bad.frames[0].durationMs=0;
-    if (bad.duration() || bad.frameAt(0)) return 72;
-    bad=clip;bad.frames[0].x=UINT32_MAX;
-    if (bad.duration()) return 73;
-    bad=clip;bad.frames[0].width=65;
-    if (bad.duration()) return 74;
-    bad=clip;bad.frames.clear();
-    if (bad.duration() || bad.frameAt(0)) return 75;
     return 0;
 }
 int testText() {
     using namespace taskbar_ipc;
     const auto pid=GetCurrentProcessId();
-    if (sendToProcess(pid,L"test")!=SendResult::absent) return 10;
+    if (sendSlots(pid,{{Mode::normal,L"test",L""}})!=SendResult::absent) return 10;
     auto runtime=bridge::Runtime::subscribe(1);
     if (!runtime->displayText().empty() || runtime->display()!=Display{}) return 11;
     // Real cross-process WM_COPYDATA: the child sends to the parent's receiver.
@@ -135,8 +103,8 @@ int testText() {
     if (wait==WAIT_OBJECT_0) GetExitCodeProcess(child.hProcess,&result);
     CloseHandle(child.hProcess);
     if (wait!=WAIT_OBJECT_0 || result!=0 || runtime->displayText()!=L"温度 25°C" || runtime->display().mode!=Mode::normal) return 12;
-    if (sendToProcess(pid,std::wstring(maxUnits+1,L'x'))!=SendResult::rejected ||
-        sendToProcess(pid,L"line\nbreak")!=SendResult::rejected) return 13;
+    if (sendSlots(pid,{{Mode::normal,std::wstring(maxUnits+1,L'x'),L""}})!=SendResult::rejected ||
+        sendSlots(pid,{{Mode::normal,L"line\nbreak",L""}})!=SendResult::rejected) return 13;
     HWND endpoint=FindWindowExW(HWND_MESSAGE,nullptr,windowClass,nullptr);
     DWORD endpointPid{};
     while (endpoint) {
@@ -146,16 +114,16 @@ int testText() {
     }
     if (!endpoint) return 14;
     wchar_t malformed[]={L'x',L'y'};
-    COPYDATASTRUCT bad{textMessage,sizeof(malformed),malformed};
+    COPYDATASTRUCT bad{slotsMessage,sizeof(malformed),malformed};
     DWORD_PTR ack{};
     if (!SendMessageTimeoutW(endpoint,WM_COPYDATA,0,reinterpret_cast<LPARAM>(&bad),SMTO_ABORTIFHUNG,2000,&ack) ||
         ack!=0 || runtime->displayText()!=L"温度 25°C") return 15;
     Display normal{Mode::normal,L"标题",L"消息"};
     Display mosaic{Mode::mosaic,L"点阵",L""};
-    if (sendDisplay(pid,normal)!=SendResult::accepted || runtime->display()!=normal ||
-        sendDisplay(pid,mosaic)!=SendResult::accepted || runtime->display()!=mosaic) return 20;
-    if (sendDisplay(pid,{Mode::mosaic,L"x",L"invalid"})!=SendResult::rejected ||
-        sendDisplay(pid,{static_cast<Mode>(3),L"x",L""})!=SendResult::rejected ||
+    if (sendSlots(pid,{normal})!=SendResult::accepted || runtime->display()!=normal ||
+        sendSlots(pid,{mosaic})!=SendResult::accepted || runtime->display()!=mosaic) return 20;
+    if (sendSlots(pid,{{Mode::mosaic,L"x",L"invalid"}})!=SendResult::rejected ||
+        sendSlots(pid,{{static_cast<Mode>(3),L"x",L""}})!=SendResult::rejected ||
         runtime->display()!=mosaic) return 21;
     const wchar_t* emojiArgs[]={L"😄",L""};
     for (int count:{2,1,2}) {
@@ -164,48 +132,38 @@ int testText() {
             runtime->display()!=Display{Mode::mosaic,L"😄",L""} || runtime->frame()->slots.size()!=size_t(count)) return 59;
     }
     const wchar_t* args[]={L"今日·天气",L"",L"晴朗"};
-    const wchar_t* optArgs[]={L"--allow-elimination",args[0],args[1],args[2]};
-    auto opt=launcher_cli::parse(4,optArgs);
     auto batch=launcher_cli::parse(3,args);
-    if (!opt.allowElimination || opt.slots!=batch.slots ||
-        launcher_cli::send(pid,opt)!=SendResult::accepted ||
-        !runtime->frame()->allowElimination || runtime->frame()->slots!=batch.slots) return 87;
-    if (launcher_cli::send(pid,batch)!=SendResult::accepted || runtime->frame()->slots!=batch.slots ||
-        runtime->frame()->allowElimination) return 86;
+    if (launcher_cli::send(pid,batch)!=SendResult::accepted || runtime->frame()->slots!=batch.slots) return 86;
     Display upper{Mode::normal,L"标题",L""}, lower{Mode::normal,L"",L"消息"};
-    if (sendDisplay(pid,upper)!=SendResult::accepted || runtime->display()!=upper ||
-        sendDisplay(pid,lower)!=SendResult::accepted || runtime->display()!=lower ||
-        sendDisplay(pid,Display{})!=SendResult::rejected) return 22;
-    wchar_t nativeWire[]={0,L'x',0,0};
-    COPYDATASTRUCT invalidMode{displayMessage,sizeof(nativeWire),nativeWire};
-    if (!SendMessageTimeoutW(endpoint,WM_COPYDATA,0,reinterpret_cast<LPARAM>(&invalidMode),SMTO_ABORTIFHUNG,2000,&ack) ||
-        ack!=0 || runtime->display()!=lower) return 23;
-    if (sendToProcess(pid,L"")!=SendResult::accepted || runtime->display()!=Display{} || !runtime->display().empty()) return 16;
+    if (sendSlots(pid,{upper})!=SendResult::accepted || runtime->display()!=upper ||
+        sendSlots(pid,{lower})!=SendResult::accepted || runtime->display()!=lower) return 22;
+    if (sendSlots(pid,{Display{}})!=SendResult::accepted || runtime->display()!=Display{} || !runtime->display().empty()) return 16;
     // Real receiver: no-argument and empty-argument CLI paths both clear
     // existing text without stopping the endpoint or reattaching.
     const wchar_t* emptyArg[]={L""};
     const wchar_t* emptyPair[]={L"",L""};
     for (auto command:{launcher_cli::parse(0,nullptr),launcher_cli::parse(1,emptyArg),launcher_cli::parse(2,emptyPair)}) {
-        if (sendDisplay(pid,mosaic)!=SendResult::accepted ||
+        if (sendSlots(pid,{mosaic})!=SendResult::accepted ||
             launcher_cli::send(pid,command)!=SendResult::accepted ||
             runtime->display()!=Display{} || !findEndpoint(pid) || runtime->stopping()) return 24;
     }
     for (auto blank:{Display{Mode::mosaic,L"",L""},Display{Mode::normal,L"",L""}}) {
-        if (sendDisplay(pid,blank)!=SendResult::accepted || !runtime->display().empty()) return 25;
+        if (sendSlots(pid,{blank})!=SendResult::accepted || !runtime->display().empty()) return 25;
     }
-    if (sendDisplay(pid,upper)!=SendResult::accepted || runtime->display()!=upper) return 26;
+    if (sendSlots(pid,{upper})!=SendResult::accepted || runtime->display()!=upper) return 26;
     const auto snapshot=runtime->frame();
-    auto sprite=encodePacket(upper);sprite[2]=static_cast<uint8_t>(PacketKind::sprite);
-    COPYDATASTRUCT unsupported{packetMessage,static_cast<DWORD>(sprite.size()),sprite.data()};
+    auto broken=encodeSlots({upper});
+    broken[10]=255;
+    COPYDATASTRUCT unsupported{slotsMessage,static_cast<DWORD>(broken.size()),broken.data()};
     if (sendPayload(pid,unsupported)!=SendResult::rejected || runtime->frame()->at(1)!=upper ||
         runtime->frame()->epoch!=snapshot->epoch) return 76;
     if (snapshot->at(1)!=upper || snapshot->epoch==std::chrono::steady_clock::time_point{} ||
-        sendDisplay(pid,upper)!=SendResult::accepted || runtime->frame()->request!=snapshot->request+1) return 56;
+        sendSlots(pid,{upper})!=SendResult::accepted || runtime->frame()->request!=snapshot->request+1) return 56;
     wchar_t obsolete[]={2,2,L'x',0,0};
     COPYDATASTRUCT scoped{0x57535433,sizeof(obsolete),obsolete};
     if (sendPayload(pid,scoped)!=SendResult::rejected || runtime->display()!=upper) return 55;
     runtime->forget(1,true);
-    if (!awaitRetirement(pid) || sendToProcess(pid,L"late")!=SendResult::absent) return 17;
+    if (!awaitRetirement(pid) || sendSlots(pid,{{Mode::normal,L"late",L""}})!=SendResult::absent) return 17;
     return 0;
 }
 int testArguments() {
@@ -215,9 +173,6 @@ int testArguments() {
         return parse(static_cast<int>(args.size()),args.begin());
     };
     if (parseList({}).action!=Action::startup || parseList({L"--self-test"}).action!=Action::selfTest) return 40;
-    if (parseList({L"--allow-elimination"}).action!=Action::usage ||
-        parseList({L"--allow-elimination",L"--allow-elimination",L"x"}).action!=Action::usage ||
-        parseList({L"--allow-elimination",L"--region",L"2"}).action!=Action::usage) return 88;
     if (parseList({L"--monitor",L"2",L"text"}).action!=Action::usage ||
         parseList({L"--monitor",L"1"}).action!=Action::usage ||
         parseList({L"--monitor",L"0",L"text"}).action!=Action::usage) return 57;
@@ -256,7 +211,7 @@ int testStartup() {
     std::thread delayed;
     Display normal{Mode::normal,L"标题",L"消息"};
     Display mosaic{Mode::mosaic,L"你好 Windows",L""};
-    const auto result=deliverWithStartup([&]{return sendDisplay(pid,normal);},[&]{
+    const auto result=deliverWithStartup([&]{return sendSlots(pid,{normal});},[&]{
         ++starts;
         delayed=std::thread([&]{
             Sleep(100);
@@ -266,7 +221,7 @@ int testStartup() {
     },3000,20);
     if (delayed.joinable()) delayed.join();
     if (result!=SendResult::accepted || starts!=3 || !runtime || runtime->display()!=normal) return 34;
-    if (deliverWithStartup([&]{return sendDisplay(pid,mosaic);},start)!=SendResult::accepted ||
+    if (deliverWithStartup([&]{return sendSlots(pid,{mosaic});},start)!=SendResult::accepted ||
         starts!=3 || runtime->display()!=mosaic) return 35;
     if (deliverWithStartup([&]{return launcher_cli::send(pid,launcher_cli::parse(0,nullptr));},start)!=SendResult::accepted ||
         starts!=3 || runtime->display()!=Display{}) return 37;
@@ -278,7 +233,7 @@ int testStartup() {
 int main(int argc,char** argv) {
     if (argc==3 && std::string_view(argv[1])=="text-child") {
         const auto pid=static_cast<DWORD>(std::stoul(argv[2]));
-        return taskbar_ipc::sendToProcess(pid,L"温度 25°C")==taskbar_ipc::SendResult::accepted ? 0 : 1;
+        return taskbar_ipc::sendSlots(pid,{{taskbar_ipc::Mode::normal,L"温度 25°C",L""}})==taskbar_ipc::SendResult::accepted ? 0 : 1;
     }
     if (argc==2 && std::string_view(argv[1])=="arguments") return testArguments();
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
@@ -287,7 +242,6 @@ int main(int argc,char** argv) {
         if (argc==2 && std::string_view(argv[1])=="startup") return testStartup();
         if (argc==2 && std::string_view(argv[1])=="lifecycle") return testLifecycle();
         if (argc==2 && std::string_view(argv[1])=="protocol") return testProtocol();
-        if (argc==2 && std::string_view(argv[1])=="sprite") return testSprite();
         return 1;
     } catch (winrt::hresult_error const& e) {
         std::wcerr<<L"Interface HRESULT "<<std::hex<<e.code().value<<L" "<<e.message().c_str()<<L"\n";

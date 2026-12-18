@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if (!$BinaryDirectory) { $BinaryDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'out/build/x64-mingw' }
 if (!$OutputPath) { $OutputPath = Join-Path $BinaryDirectory 'TaskbarSecurity.log' }
-$names = @('MosaicTaskbar.exe','MosaicTaskbarBridge.dll')
+$names = @('MosaicTaskbar.exe','MosaicTaskbar.dll','MosaicTaskbarDiagnos.exe','MosaicTaskbarDiagnos.dll')
 $lines = [System.Collections.Generic.List[string]]::new()
 function Add-Line([string]$Text) { $lines.Add($Text) }
 function Add-Section([string]$Title, [scriptblock]$Read) {
@@ -46,7 +46,7 @@ function Get-BinaryReport([string]$Directory) {
 }
 function Get-ProjectMatches($Records) {
     # Only show events mentioning this product. Do not dump unrelated threats.
-    $pattern = '(?i)MosaicTaskbar\.exe|MosaicTaskbarBridge\.dll'
+    $pattern = '(?i)MosaicTaskbar(?:Diagnos)?\.(?:exe|dll)'
     foreach ($record in $Records) {
         $fields = @($record.Message, $record.ProcessName) + @($record.Resources)
         if ($fields -match $pattern) { $record }
@@ -71,9 +71,9 @@ function Get-TaskbarRecords([string[]]$Records,[datetime]$Start) {
     }
 }
 if ($SelfTest) {
-    $sample = @([pscustomobject]@{Message='Detected MosaicTaskbarBridge.dll'},[pscustomobject]@{Message='Other application'})
+    $sample = @([pscustomobject]@{Message='Detected MosaicTaskbarDiagnos.dll'},[pscustomobject]@{Message='Other application'})
     if (@(Get-ProjectMatches $sample).Count -ne 1) { throw 'Project filter test failed' }
-    $resource = [pscustomobject]@{Resources=@('file:_C:\other.exe','file:_C:\test\MosaicTaskbarBridge.dll');ProcessName='explorer.exe'}
+    $resource = [pscustomobject]@{Resources=@('file:_C:\other.exe','file:_C:\test\MosaicTaskbarDiagnos.dll');ProcessName='explorer.exe'}
     if (@(Get-ProjectMatches @($resource)).Count -ne 1) { throw 'Resource match failed' }
     $sampleLog = @('2026-11-25T18:1:11.449Z pid=18832 Launcher: Explorer PID=7640','2026-11-25T17:15:41.348Z old')
     $cutoff = [datetime]::new(2026,11,25,18,0,0,[DateTimeKind]::Utc)

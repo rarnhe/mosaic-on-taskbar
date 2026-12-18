@@ -1,10 +1,12 @@
 #pragma once
-#include "host.h"
+#include <winrt/Windows.UI.Composition.h>
+#include <cmath>
 #include "motion.h"
 #include "../watcher/layout_policy.h"
 #include <chrono>
 
 namespace taskbar_visual {
+namespace comp=winrt::Windows::UI::Composition;
 using Clock=std::chrono::steady_clock;
 inline winrt::Windows::Foundation::Numerics::float3 alongOffset(double n,bool up) {
     return {up?0.0f:static_cast<float>(n),up?static_cast<float>(n):0.0f,0};

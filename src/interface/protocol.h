@@ -10,12 +10,13 @@
 #include <utility>
 
 namespace taskbar_ipc {
-inline constexpr wchar_t windowClass[]=L"MosaicOnTaskbar.Display.v1";
-inline constexpr ULONG_PTR textMessage=0x57535431; // legacy single text
-inline constexpr ULONG_PTR displayMessage=0x57535432; // legacy display
-inline constexpr ULONG_PTR packetMessage=0x3242544d; // MTB2
+#ifdef TASKBAR_DIAGNOS
+inline constexpr wchar_t windowClass[]=L"MosaicOnTaskbar.Diagnos.v2";
+#else
+inline constexpr wchar_t windowClass[]=L"MosaicOnTaskbar.Display.v2";
+#endif
 inline constexpr uint16_t packetVersion=1;
-enum class PacketKind : uint16_t {clear=0,normal=1,mosaic=2,sprite=3};
+enum class PacketKind : uint16_t {clear=0,normal=1,mosaic=2};
 inline constexpr size_t headerBytes=8;
 inline constexpr size_t maxUnits=512; // UTF-16 code units, excluding terminator
 
@@ -32,10 +33,9 @@ inline bool valid(std::wstring_view value) {
     }
     return true;
 }
-// nativeText is the empty state and legacy single-text input.
-enum class Mode : wchar_t { nativeText=0, normal=1, mosaic=2 };
+enum class Mode : wchar_t { clear=0, normal=1, mosaic=2 };
 struct Display {
-    Mode mode=Mode::nativeText;
+    Mode mode=Mode::clear;
     std::wstring title, message;
     bool empty() const { return title.empty() && message.empty(); }
     bool operator==(Display const&) const = default;
@@ -81,7 +81,7 @@ inline std::optional<Display> decodePacket(std::span<const uint8_t> bytes) {
         get16(bytes,0)!=packetVersion || get32(bytes,4)!=bytes.size()-headerBytes) return {};
     const auto kind=static_cast<PacketKind>(get16(bytes,2));
     if (kind==PacketKind::clear) return bytes.size()==headerBytes?std::optional<Display>{Display{}}:std::nullopt;
-    if (kind!=PacketKind::normal && kind!=PacketKind::mosaic) return {}; // sprite reserved
+    if (kind!=PacketKind::normal && kind!=PacketKind::mosaic) return {};
     Display result{kind==PacketKind::normal?Mode::normal:Mode::mosaic,L"",L""};
     size_t pos=headerBytes;
     for (auto* field:{&result.title,&result.message}) {
@@ -93,31 +93,5 @@ inline std::optional<Display> decodePacket(std::span<const uint8_t> bytes) {
     }
     if (pos!=bytes.size() || !validDisplay(result)) return {};
     return result;
-}
-inline std::optional<Display> decodeLegacy(COPYDATASTRUCT const& data) {
-    if (data.cbData<sizeof(wchar_t) || data.cbData>(2*maxUnits+3)*sizeof(wchar_t) ||
-        data.cbData%sizeof(wchar_t)) return {};
-    std::wstring next(data.cbData/sizeof(wchar_t),L'\0');
-    std::memcpy(next.data(),data.lpData,data.cbData);
-    if (next.back()!=L'\0') return {};
-    Display result;
-    if (data.dwData==textMessage) {
-        next.pop_back();if (!valid(next)) return {};
-        result.title=std::move(next);
-    } else if (data.dwData==displayMessage) {
-        if (next.size()<3) return {};
-        result.mode=static_cast<Mode>(next[0]);
-        auto split=next.find(L'\0',1);
-        if (split==std::wstring::npos || split==next.size()-1) return {};
-        result.title=next.substr(1,split-1);result.message=next.substr(split+1,next.size()-split-2);
-        if (!validDisplay(result)) return {};
-    } else return {};
-    return result;
-}
-inline std::optional<Display> decode(COPYDATASTRUCT const* data) {
-    if (!data || !data->lpData) return {};
-    if (data->dwData==packetMessage)
-        return decodePacket({static_cast<const uint8_t*>(data->lpData),data->cbData});
-    return decodeLegacy(*data);
 }
 }

@@ -1,5 +1,6 @@
 // Only native handles and physical rectangles leave this MTA worker.
 // Never make UI Automation client calls from the Explorer UI or IPC pump.
+#ifdef TASKBAR_DIAGNOS
 void DescribeNative(HWND hwnd) {
     wchar_t cls[128]{};
     RECT rect{};
@@ -18,14 +19,17 @@ BOOL CALLBACK DescribeChild(HWND child,LPARAM data) noexcept {
     try { DescribeNative(child); } catch (...) {}
     return --left!=0;
 }
+#endif
 void ProbeNative(bridge::Runtime& runtime,bool dump) {
     auto bars=taskbar::nativeBars();
+#ifdef TASKBAR_DIAGNOS
     if (dump) for (auto const& b:bars) {
         auto hwnd=reinterpret_cast<HWND>(b.window);
         DescribeNative(hwnd);
         unsigned left=64;
         EnumChildWindows(hwnd,DescribeChild,reinterpret_cast<LPARAM>(&left));
     }
+#endif
     if (bars.empty() || runtime.stopping()) return;
     com_ptr<IUIAutomation> client;
     check_hresult(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,
@@ -70,10 +74,12 @@ void ProbeNative(bridge::Runtime& runtime,bool dump) {
                     obstacles[b.window].push_back(rect);
             }
         }
+#ifdef TASKBAR_DIAGNOS
         std::wostringstream line;
         line<<L"Taskbar native Start hwnd="<<b.window<<L" hr="<<diagnostics::hr(hr)
             <<L" found="<<bool(button)<<L" rect=("<<r.left<<L","<<r.top<<L","<<r.right<<L","<<r.bottom<<L")";
         Log(line.str());
+#endif
     }
     runtime.taskbars.publishStarts(std::move(starts),std::move(obstacles));
 }

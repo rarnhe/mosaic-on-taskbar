@@ -1,8 +1,8 @@
-#include "../src/ui/taskbar/lifecycle.h"
-#include "../src/ui/mosaic/endpoints.h"
-#include "../src/ui/taskbar/intervals.h"
-#include "../src/ui/mosaic/sampling.h"
-#include "../src/ui/composition/motion.h"
+#include "../src/taskbar/lifecycle.h"
+#include "../src/mosaic/endpoints.h"
+#include "../src/taskbar/intervals.h"
+#include "../src/mosaic/sampling.h"
+#include "../src/composition/motion.h"
 #include <iostream>
 #include <limits>
 #include <string_view>
@@ -67,17 +67,6 @@ int main(int argc, char** argv) {
         life.publishStarts({});
         e.scale=1.25;
         e.host={0,0,1536,38.4};
-        e.hit={2,-1010,1052,728,16};
-        auto hit=life.bind(left,e,42);
-        if (!hit.identity.bar || hit.identity.bar->window!=2 ||
-            std::wstring_view(hit.source)!=L"pointer-hwnd") return 199;
-        e.hit={3,911,1052,10,16};
-        if (life.bind(right,e,42).identity.bar) return 200;
-        e.hit={3,910,1052,728,16};
-        auto other=life.bind(right,e,42);
-        if (!other.identity.bar || other.identity.bar->window!=3) return 201;
-        e.hit={};
-        if (!life.bind(left,e,42).identity.bar) return 202;
         e.window=2;
         if (std::wstring_view(life.bind(left,e,42).source)!=L"island-hwnd") return 203;
         return 0;
@@ -98,32 +87,30 @@ int main(int argc, char** argv) {
                 evidence[i].host={0,0,bars[i].client.width,48};
                 evidence[i].anchors.resize(i?7:3,{{0,0,20,20},{}});
             }
-            auto observe=[&](unsigned i){return lifetime.bind(hosts[i],evidence[i],42,true);};
+            auto observe=[&](unsigned i){return lifetime.bind(hosts[i],evidence[i],42);};
             // Neither horizontal host has any unique evidence yet.
             if (observe(1).identity.bar || observe(2).identity.bar) return 180;
             evidence[2].window=3;
             for (auto i:order) observe(i);
             evidence[2].window=0;
+            if (observe(1).identity.bar) return 189;
+            evidence[1].window=2;
             for (auto i:order) {
                 auto a=observe(i);
                 if (a.count!=3 || !a.identity.bar || a.identity.bar->window!=i+1 ||
                     firstRegion(a.identity.bar->index,true)!=1+2*i ||
                     firstRegion(a.identity.bar->index,false)!=1+i) return 181;
-                if (i==1 && std::wstring_view(a.source)!=L"unique-remaining") return 182;
             }
-            // Normal requests must drop an earlier opt-in lease, even with
-            // just one free window. A native link always beats elimination.
-            if (lifetime.bind(hosts[1],evidence[1],42).identity.bar) return 189;
-            if (!observe(1).identity.bar) return 190;
-            evidence[1].window=2;
-            auto direct=lifetime.bind(hosts[1],evidence[1],42,true);
+            auto direct=lifetime.bind(hosts[1],evidence[1],42);
             if (!direct.identity.bar || std::wstring_view(direct.source)!=L"island-hwnd") return 191;
             evidence[1].window=99;
             if (observe(1).identity.bar) return 192;
             evidence[1].window=0;
-            if (!observe(1).identity.bar) return 193;
+            if (observe(1).identity.bar) return 193;
+            evidence[1].window=2;
+            if (!observe(1).identity.bar) return 190;
             // Duplicate observer, template replacement, native removal and reordering.
-            if (lifetime.bind(std::make_shared<int>(),evidence[1],42,true).identity.bar) return 183;
+            if (lifetime.bind(std::make_shared<int>(),evidence[1],42).identity.bar) return 183;
             hosts[1]=std::make_shared<int>();
             auto rebound=observe(1);
             if (!rebound.identity.bar || rebound.identity.bar->window!=2) return 184;
@@ -136,6 +123,7 @@ int main(int argc, char** argv) {
             if (c.count!=2 || !c.identity.bar || c.identity.bar->index!=1) return 186;
             lifetime.refresh({});
             if (observe(0).identity.bar || observe(2).count) return 187;
+            evidence[1].window=0;
             lifetime.refresh(bars);
             if (observe(1).identity.bar || observe(2).identity.bar) return 188;
         } while (std::next_permutation(order.begin(),order.end()));

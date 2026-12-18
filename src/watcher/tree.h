@@ -1,8 +1,8 @@
 #pragma once
 #include "../bridge/identity.h"
-#include "intervals.h"
+#include "../taskbar/intervals.h"
 #include <array>
-#include "../watcher/tree_read.h"
+#include "tree_read.h"
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
 
 namespace taskbar {

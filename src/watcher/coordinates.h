@@ -1,12 +1,11 @@
 #pragma once
 #include "tree.h"
-#include "native.h"
+#include "../taskbar/native.h"
 #include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <windows.ui.xaml.hosting.desktopwindowxamlsource.h>
-#include "../../interface/transport.h"
+#include "../interface/transport.h"
 #include <winrt/Windows.UI.Xaml.Automation.Peers.h>
 #include <mutex>
-#include <oleacc.h>
 #include <map>
 
 namespace taskbar {
@@ -93,43 +92,6 @@ public:
         std::erase_if(sources,[](auto const& weak){return !weak.get();});
         for (auto const& weak:sources) if (weak.get()==source) return;
         sources.push_back(winrt::make_weak(source));
-    }
-    // Reverse lookup runs only in the bridge apartment. Never infer ownership
-    // from the monitor, the thread alone, or matching rectangles.
-    UIElement contentFor(Bar const& bar,bool probe=false,HRESULT* status=nullptr) {
-        auto bridge=reinterpret_cast<HWND>(bar.bridge);
-        auto top=reinterpret_cast<HWND>(bar.window);
-        if (!bridge || !top || GetWindowThreadProcessId(bridge,nullptr)!=GetCurrentThreadId() ||
-            taskbarAncestor(bridge)!=top || GetAncestor(bridge,GA_PARENT)!=top) return nullptr;
-        auto matches=[&](Source const& source) {
-            auto child=islandWindow(source);
-            return child && (child==bridge || IsChild(bridge,child)) && taskbarAncestor(child)==top;
-        };
-        // Some hosts expose a native object model. This is optional, never
-        // interpret an automation peer or an unverified HWND as an Island.
-        if (probe) {
-            winrt::com_ptr<::IUnknown> object;
-            auto hr=AccessibleObjectFromWindow(bridge,OBJID_NATIVEOM,IID_IUnknown,object.put_void());
-            if (SUCCEEDED(hr) && object) {
-                auto source=object.try_as<Source>();
-                if (source && matches(source)) remember(source);
-                else hr=E_NOINTERFACE;
-            }
-            if (status) *status=hr;
-        }
-        UIElement result{nullptr};
-        const auto snapshot=sources;
-        for (auto const& weak:snapshot) {
-            try {
-                auto source=weak.get();
-                if (!source || !matches(source)) continue;
-                auto content=source.Content();
-                if (!content || !content.XamlRoot() || !matches(source)) continue;
-                if (result && result!=content) return nullptr;
-                result=content;
-            } catch (winrt::hresult_error const&) {}
-        }
-        return result;
     }
     HWND find(UIElement const& target,IslandTrace* trace=nullptr) const {
         auto root=target?target.XamlRoot():XamlRoot{nullptr};
@@ -237,7 +199,7 @@ inline void constrain(Surface& view,std::vector<Mapping> const& compatible) {
     for (auto const& m:compatible) addTray(m,view.native.boxes);
 }
 inline Surface measure(Grid const& host,HWND island=nullptr,Lifecycle* lifetime=nullptr,
-                       std::shared_ptr<int> const& token={},bool allowElimination=false,PointerHit hit={}) {
+                       std::shared_ptr<int> const& token={}) {
     Surface view;
     if (!host || !watcher::visible(host) || !layout::validSize(host.ActualWidth(),host.ActualHeight()))
         return view;
@@ -251,7 +213,6 @@ inline Surface measure(Grid const& host,HWND island=nullptr,Lifecycle* lifetime=
     e.host=view.client;
     view.scale=e.scale=xr.RasterizationScale();
     e.start=view.native.startBox;
-    e.hit=hit;
     auto root=xr.Content();
     auto content=root?root.try_as<FrameworkElement>():FrameworkElement{nullptr};
     auto top=taskbarAncestor(island);
@@ -290,7 +251,7 @@ inline Surface measure(Grid const& host,HWND island=nullptr,Lifecycle* lifetime=
         view.anchorCount=static_cast<unsigned>(e.anchors.size());
     };
     if (!e.window) probeGeometry();
-    auto result=lifetime->bind(token,e,GetCurrentThreadId(),allowElimination);
+    auto result=lifetime->bind(token,e,GetCurrentThreadId());
     view.barCount=result.count;
     view.identity=result.identity;
     view.source=result.source;

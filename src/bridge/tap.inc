@@ -40,11 +40,13 @@ struct Watcher:implements<Watcher,IVisualTreeServiceCallback,non_agile>{
                         std::lock_guard lock(sourceMutex);
                         sourceHandles.insert(e.Handle);
                     }
+#ifdef TASKBAR_DIAGNOS
                     HRESULT nativeHr{};
                     const auto child=taskbar::islandWindow(source,&nativeHr);
                     Log(L"Taskbar diagnostic source handle="+std::to_wstring(e.Handle)+
                         L" island="+std::to_wstring(reinterpret_cast<uintptr_t>(child))+
                         L" hr="+diagnostics::hr(nativeHr));
+#endif
                     auto content=source.Content();
                     if (content) element=content.try_as<FrameworkElement>();
                     if (!element) {

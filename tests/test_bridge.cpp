@@ -1,6 +1,6 @@
 #include "../src/diagnostics/async_log.h"
-#include "../src/ui/watcher/layout_policy.h"
-#include "../src/ui/bridge/identity.h"
+#include "../src/watcher/layout_policy.h"
+#include "../src/bridge/identity.h"
 #include "../src/interface/transport.h"
 #include <limits>
 #include <fstream>
@@ -35,13 +35,16 @@ int wmain(int argc,wchar_t** argv){
     auto get=reinterpret_cast<Get>(GetProcAddress(dll,"DllGetClassObject"));
     if(!get || !GetProcAddress(dll,"DllCanUnloadNow"))return 3;
     IClassFactory* factory=nullptr;
-    if(FAILED(get(TapId,IID_IClassFactory,reinterpret_cast<void**>(&factory))))return 4;
+    const bool diag=std::filesystem::path(argv[1]).filename()==L"MosaicTaskbarDiagnos.dll";
+    if(get(diag?ReleaseTapId:DiagnosticTapId,IID_IClassFactory,reinterpret_cast<void**>(&factory))!=CLASS_E_CLASSNOTAVAILABLE)return 15;
+    if(FAILED(get(diag?DiagnosticTapId:ReleaseTapId,IID_IClassFactory,reinterpret_cast<void**>(&factory))))return 4;
     IObjectWithSite* tap=nullptr;
     auto hr=factory->CreateInstance(nullptr,IID_IObjectWithSite,reinterpret_cast<void**>(&tap));
     if(FAILED(hr))return 5;
     auto clear=tap->SetSite(nullptr);
     tap->Release();factory->Release();FreeLibrary(dll);
     if(FAILED(clear))return 6;
+    if(!diag)return 0;
     bool written=false;
     for (int tries=0; tries<100 && !written; ++tries) {
         std::ifstream log(logPath,std::ios::binary);

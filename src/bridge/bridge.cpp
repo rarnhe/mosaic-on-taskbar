@@ -1,5 +1,11 @@
-#include "../../diagnostics/async_log.h"
-#include "../taskbar/layer.h"
+#ifdef TASKBAR_DIAGNOS
+#include "../diagnostics/async_log.h"
+#endif
+#include <sstream>
+#include <iomanip>
+#include <thread>
+#include "../watcher/measurement.h"
+#include "../composition/desktop.h"
 #include "runtime.h"
 // XAML DLL entry points are exported by CMake for both compilers.
 #include <algorithm>
@@ -11,9 +17,6 @@
 #include <ocidl.h>
 #include <xamlom.h>
 #include <uiautomationclient.h>
-#include <winrt/Windows.UI.Xaml.Input.h>
-#include <winrt/Windows.UI.Input.h>
-#include <winrt/Windows.Devices.Input.h>
 #undef GetCurrentTime
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
@@ -23,8 +26,15 @@ using namespace winrt;
 using namespace Windows::UI::Xaml;
 using namespace Windows::UI::Xaml::Controls;
 namespace {
-#include "../../diagnostics/logging.inc"
-#include "native_probe.inc"
-#include "taskbar_watch.inc"
-#include "observer.inc"
+#ifdef TASKBAR_DIAGNOS
+#include "../diagnostics/logging.inc"
+#else
+#define Log(...) ((void)0)
+#define LogHr(...) ((void)0)
+#define LogException(...) ((void)0)
+#define DumpTaskbar(...) ((void)0)
+#endif
+#include "../taskbar/native_probe.inc"
+#include "../watcher/taskbar_watch.inc"
+#include "../watcher/observer.inc"
 #include "tap.inc"

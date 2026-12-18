@@ -50,7 +50,7 @@ public:
             return mosaicTrack.draw(layout::flow(box,up),up,length,loop,epoch);
         }
         mosaicTrack.hide();
-        if (value.mode!=taskbar_ipc::Mode::normal && value.mode!=taskbar_ipc::Mode::nativeText) {
+        if (value.mode!=taskbar_ipc::Mode::normal) {
             first.hide();second.hide();return false;
         }
         title.configure(value.title,true,light,up,false);

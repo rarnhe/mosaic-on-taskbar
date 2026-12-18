@@ -1,7 +1,37 @@
 #pragma once
+#include "../taskbar/native.h"
+#include "../interface/transport.h"
+#include "screen.h"
+#include <array>
+#include <memory>
 #include <winrt/Windows.UI.Composition.Desktop.h>
-
 namespace taskbar {
+struct RenderLayout {
+    std::array<std::unique_ptr<taskbar_visual::Screen>,2> screens;
+    std::vector<Section> pending;
+    unsigned first=0,visibleMask=0;
+    void clear() { screens={}; pending.clear(); first=visibleMask=0; }
+    bool draw(winrt::Windows::UI::Composition::ContainerVisual const& root,bool light,
+              taskbar_ipc::Frame const& frame) {
+        const auto seed=static_cast<unsigned>(frame.epoch.time_since_epoch().count()) ^
+                        static_cast<unsigned>(frame.request);
+        visibleMask=0;
+        for (unsigned i=0;i<screens.size();++i) {
+            auto& screen=screens[i];
+            const auto& value=frame.at(first+i);
+            if (i>=pending.size() || value.empty() || pending[i].length<=0) {
+                if (screen) screen->hide();
+                continue;
+            }
+            if (!screen) screen=std::make_unique<taskbar_visual::Screen>(root);
+            if (screen->draw(pending[i],value,light,frame.epoch,mosaic::mix(seed+first+i)))
+                visibleMask|=1u<<i;
+        }
+        root.Opacity(visibleMask?1:0);
+        return visibleMask!=0;
+    }
+};
+
 // Same ABI as ICompositorDesktopInterop, including on MinGW without the SDK interop header.
 struct DesktopInterop : ::IUnknown {
     virtual HRESULT STDMETHODCALLTYPE CreateDesktopWindowTarget(HWND,BOOL,void**)=0;
@@ -57,13 +87,15 @@ struct DesktopSurface {
     HWND child{};
     winrt::Windows::UI::Composition::Desktop::DesktopWindowTarget target{nullptr};
     winrt::Windows::UI::Composition::ContainerVisual root{nullptr};
-    HostLayout layout;
+    RenderLayout layout;
     Bar bar{};
     std::weak_ptr<int> observation;
     std::vector<Section> exact;
     bool aligned=false,light=false;
     double dpiScale=1;
+#ifdef TASKBAR_DIAGNOS
     std::wstring last;
+#endif
     std::vector<Section> clipped;
     unsigned clipMask=0;
     void updateClip(double scale) {
@@ -109,11 +141,11 @@ struct DesktopSurface {
         root.Clip(compositor.CreateInsetClip());
         target.Root(root);
     }
-    void refine(HostLayout const& measured,Mapping const& map,bool centered,bool isLight,
+    void refine(std::vector<Section> const& measured,layout::Box offset,bool centered,bool isLight,
                 std::shared_ptr<int> const& token) {
-        exact=measured.pending;
+        exact=measured;
         for (auto& area:exact) {
-            auto shift=layout::flow({(map.x-map.client.x)/map.scale,(map.y-map.client.y)/map.scale,0,0},area.vertical);
+            auto shift=layout::flow(offset,area.vertical);
             area.along+=shift.x;area.cross+=shift.y;
         }
         aligned=centered;light=isLight;observation=token;

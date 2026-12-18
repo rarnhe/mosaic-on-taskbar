@@ -49,20 +49,24 @@ function Compare-Or-Write([string]$Name, [string]$Value) {
 
 # The generated header has an explicit, deterministic module order.
 $headers = @(
-    'ui/bridge/identity.h',
+    'bridge/identity.h',
     'interface/transport.h',
-    'interface/sprite.h',
     'launcher/arguments.h',
     'diagnostics/diagnostics.h',
     'diagnostics/async_log.h',
-    'ui/watcher/layout_policy.h',
-    'ui/taskbar/layer.h',
-    'ui/bridge/runtime.h'
+    'watcher/layout_policy.h',
+    'watcher/measurement.h',
+    'composition/desktop.h',
+    'bridge/runtime.h'
 )
-$headerBody = [string]::Join($lf, @($headers | ForEach-Object { Expand-File (Join-Path $sourceRoot $_) $true }))
+$headerBody = [string]::Join($lf, @($headers | ForEach-Object {
+    $body = Expand-File (Join-Path $sourceRoot $_) $true
+    if ($_ -like 'diagnostics/*') { "#ifdef TASKBAR_DIAGNOS" + $lf + $body + $lf + "#endif" }
+    else { $body }
+ }))
 $header = "#pragma once" + $lf + "// GENERATED from src by scripts/create_main.bat; do not edit manually." + $lf + $headerBody
 $launcher = Expand-File (Join-Path $sourceRoot 'launcher/launcher.cpp') $false
-$bridge = Expand-File (Join-Path $sourceRoot 'ui/bridge/bridge.cpp') $false
+$bridge = Expand-File (Join-Path $sourceRoot 'bridge/bridge.cpp') $false
 $cpp = '#include "main.h"' + $lf +
     '// GENERATED from src by scripts/create_main.bat; do not edit manually.' + $lf +
     '#if (defined(TASKBAR_BUILD_LAUNCHER) + defined(TASKBAR_BUILD_DLL)) != 1' + $lf +

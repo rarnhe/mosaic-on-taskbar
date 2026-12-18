@@ -46,12 +46,14 @@ struct DesktopHosts {
                 initial=taskbar::nativeSections(b,scale,centered,start,controls);
             }
             if (surface.paint(b,scale,centered,std::move(initial),*frame,light)) ++shown;
+#ifdef TASKBAR_DIAGNOS
             auto status=L"Taskbar desktop hwnd="+std::to_wstring(b.window)+
                 L" layout="+(surface.observation.expired()?L"native":L"xaml")+
                 L" firstRegion="+std::to_wstring(surface.layout.first)+
                 L" visibleMask="+std::to_wstring(surface.layout.visibleMask)+
                 L" request="+std::to_wstring(frame->request);
             if (surface.last!=status) {surface.last=status;Log(status);}
+#endif
         } catch (...) {
             items.erase(b.window);
             LogException(L"Taskbar desktop surface");
@@ -111,22 +113,11 @@ public:
             try { if (auto watch=weak.lock()) { watch->suspended=false; watch->start(); } }
             catch (...) { LogException(L"Taskbar anchor load"); }
         });
-        if (target.try_as<Grid>() && !taskbar::trayFrame(get_class_name(target),target.Name())) {
-            auto handler=Input::PointerEventHandler([weak](auto const&,Input::PointerRoutedEventArgs const& args) {
-                try {
-                    if (auto watch=weak.lock()) watch->observePointer(args);
-                } catch (...) {} // optional read-only observation
-            });
-            movedToken=target.PointerMoved(handler);
-            enteredToken=target.PointerEntered(handler);
-        }
         start();
     }
     void close() {
         suspended=true;
         if (auto target=anchor.get()) {
-            if (movedToken.value) {target.PointerMoved(movedToken);movedToken={};}
-            if (enteredToken.value) {target.PointerEntered(enteredToken);enteredToken={};}
             if (layoutToken.value) { target.LayoutUpdated(layoutToken); layoutToken={}; }
             if (loadToken.value) { target.Loaded(loadToken); loadToken={}; }
             if (unloadToken.value) { target.Unloaded(unloadToken); unloadToken={}; }
@@ -147,34 +138,17 @@ private:
         auto owner=runtime.lock();
         return owner && !owner->stopping();
     }
-    event_token movedToken{},enteredToken{};
-    taskbar::PointerHit hit{};
-    void observePointer(Input::PointerRoutedEventArgs const& args) {
-        if (suspended || hit.window || !active()) return;
-        auto target=anchor.get();
-        if (!target || args.Pointer().PointerDeviceType()!=Windows::Devices::Input::PointerDeviceType::Mouse) return;
-        auto pos=args.GetCurrentPoint(target).Position();
-        POINT pt{};
-        if (!GetPhysicalCursorPos(&pt)) return;
-        auto window=taskbar::taskbarAncestor(WindowFromPhysicalPoint(pt));
-        if (window) hit={reinterpret_cast<uintptr_t>(window),double(pt.x),double(pt.y),pos.X,pos.Y};
-    }
     DispatcherTimer timer;
     event_token tickToken{}, layoutToken{}, unloadToken{}, loadToken{};
-    taskbar::HostLayout state;
+    taskbar::Measurement state;
     std::shared_ptr<int> lease;
     using Clock=std::chrono::steady_clock;
     Clock::time_point retryAfter{};
     bool running=false,suspended=false,changing=false;
-    std::wstring lastStatus;
-    unsigned probes=0;
-    uint64_t lastRequest=0;
-    Clock::time_point nextProbe{};
-    bool reported=false;
     void pause() { timer.Stop(); running=false; }
     void resetLayout() {
         pause();lease.reset();state.clear();taskbar::trays.update(this,{});
-        retryAfter={};lastStatus.clear();hit={};reported=false;probes=0;
+        retryAfter={};
     }
     void layoutChanged() { if (!changing && !suspended) start(); }
     void tick() {
@@ -191,93 +165,22 @@ private:
         }
         auto host=element.try_as<Grid>();
         if (!lease) lease=std::make_shared<int>();
-        auto frame=owner->frame();
-        taskbar::IslandTrace trace;
-        const auto island=islands->find(host,&trace);
-        const auto view=taskbar::measure(host,island,&owner->taskbars,lease,frame->allowElimination,std::exchange(hit,taskbar::PointerHit{}));
-        if (lastRequest!=frame->request) {
-            lastRequest=frame->request;reported=false;probes=0;
-        }
-        if (!reported && view.barCount) {
-            reported=true;
-            std::wostringstream info;
-            info<<L"Taskbar association sources="<<trace.live<<L" withContent="<<trace.withContent
-                <<L" matchingRoot="<<trace.matched<<L" nativeHr="<<diagnostics::hr(trace.hr)
-                <<L" localPeers="<<view.localPeers<<L" width="<<view.client.width<<L" scale="<<view.scale;
-            auto box=[&](auto r){info<<L"("<<r.x<<L","<<r.y<<L","<<r.width<<L","<<r.height<<L")";};
-            if (view.native.startBox) {info<<L" localStart=";box(*view.native.startBox);}
-            for (auto const& a:view.anchors) {
-                info<<L" peer=";box(a.screen);info<<L" local=";box(a.local);
-            }
-            Log(info.str());
-        }
-        if (!view.identity.bar && !island && view.barCount>1 && probes<4 && now>=nextProbe) {
-            RequestNativeProbe(owner);
-            nextProbe=now+std::chrono::seconds(2u<<probes++);
-        }
-        if (!view.identity.bar) {
-            if (timer.Interval()!=std::chrono::milliseconds(100)) timer.Interval(std::chrono::milliseconds(100));
-            if (state.binding) state.clear();
-            auto status=L"Taskbar waiting for physical taskbar identity match="+
-                std::wstring(view.identity.method)+L" taskbars="+std::to_wstring(view.barCount)+
-                L" centers="+std::to_wstring(view.identity.votes)+L"/"+std::to_wstring(view.anchorCount)+
-                L" width="+std::to_wstring(view.client.width)+
-                L" island="+std::to_wstring(reinterpret_cast<uintptr_t>(island))+
-                L" elimination="+std::to_wstring(frame->allowElimination);
-            if (status!=lastStatus) {lastStatus=status;Log(status);}
+        auto view=taskbar::measure(host,islands->find(host),&owner->taskbars,lease);
+        if (!view.identity.bar || !view.precise || !view.map) {
+            lease.reset();
+            state.clear();
             return;
         }
-        const bool primary=view.primary();
+        auto& items=Desktop().items;
+        auto entry=items.find(view.identity.bar->window);
         const bool centered=taskbar::centeredBar();
-        bool shown=false;
-        auto& desktops=Desktop().items;
-        auto entry=desktops.find(view.identity.bar->window);
-        if (entry!=desktops.end()) {
-            if (state.layer.element()) state.clear();
-            auto& surface=*entry->second;
-            if (view.precise && view.map && state.prepare(host,view,centered,true)) {
-                surface.refine(state,*view.map,centered,host.ActualTheme()==ElementTheme::Light,lease);
-            }
-            shown=surface.layout.visibleMask!=0;
-            state.visibleMask=surface.layout.visibleMask;
-            state.first=surface.layout.first;
-            state.status=surface.observation.expired()?L"desktop native":L"desktop refined";
-        } else {
-            shown=state.render(host,view,*frame,centered);
+        if (entry!=items.end() && state.prepare(host,view,centered)) {
+            const auto& m=*view.map;
+            entry->second->refine(state.pending,{(m.x-m.client.x)/m.scale,(m.y-m.client.y)/m.scale,0,0},
+                                  centered,host.ActualTheme()==ElementTheme::Light,lease);
         }
         if (state.samples>=4 && timer.Interval()!=std::chrono::milliseconds(100))
             timer.Interval(std::chrono::milliseconds(100));
-        const auto progress=owner->taskbars.progress(lease,shown);
-        std::wostringstream line;
-        line<<L"Taskbar "<<(primary?L"primary":view.identity.bar?L"secondary":L"local")
-            <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
-            <<L" hwnd="<<(view.identity.bar?view.identity.bar->window:0)
-            <<L" startHwnd="<<view.identity.bar->startWindow<<L" bridge="<<view.identity.bar->bridge
-            <<L" island="<<reinterpret_cast<uintptr_t>(island)<<L" elimination="<<frame->allowElimination
-            <<L" match="<<view.identity.method<<L" centers="<<view.identity.votes<<L"/"<<view.anchorCount
-            <<L" source="<<view.source<<L" precise="<<view.precise
-            <<L" start="<<bool(view.native.start)<<L" task="<<bool(view.native.task)
-            <<L" occupied="<<state.space.occupied.size()<<L" gaps="<<state.space.available.size()
-            <<L" visible="<<shown<<L" status="<<state.status;
-        const auto origin=view.origin();
-        line<<L" origin=("<<origin.first<<L","<<origin.second<<L")"
-            <<L" firstRegion="<<state.first<<L" taskbars="<<view.barCount<<L" request="<<frame->request;
-        for (unsigned i=0;i<state.pending.size() && state.first;++i) {
-            auto const& area=state.pending[i];
-            auto const& item=frame->at(state.first+i);
-            line<<L" region="<<state.first+i<<L" range="<<area.along<<L"+"<<area.length
-                <<L" mode="<<(item.empty()?L"empty":item.mode==taskbar_ipc::Mode::mosaic?L"mosaic":L"normal")
-                <<L" shown="<<((state.visibleMask>>i)&1);
-        }
-        auto status=line.str();
-        if (status!=lastStatus) {
-            lastStatus=status;
-            const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
-                Clock::now()-owner->taskbars.started).count();
-            Log(status+L" bound="+std::to_wstring(progress.bound)+L" displayed="+
-                std::to_wstring(progress.shown)+L"/"+std::to_wstring(progress.active)+
-                L" runtimeMs="+std::to_wstring(elapsed));
-        }
     }
 };
 struct ThreadTaskbars {
@@ -287,9 +190,6 @@ struct ThreadTaskbars {
     DispatcherTimer discoveryTimer{nullptr};
     event_token discoveryToken{};
     size_t rootCursor=0;
-    DispatcherTimer cold{nullptr};
-    event_token coldToken{};
-    unsigned round=0;
 };
 std::shared_ptr<ThreadTaskbars> const& LocalTaskbars() {
     static thread_local auto state=std::make_shared<ThreadTaskbars>();
@@ -309,11 +209,6 @@ Windows::Foundation::IAsyncAction ClearDispatcher(Windows::UI::Core::CoreDispatc
             state.discoveryTimer.Stop();
             if (state.discoveryToken.value) state.discoveryTimer.Tick(state.discoveryToken);
             state.discoveryTimer=nullptr; state.discoveryToken={};
-        }
-        if (state.cold) {
-            state.cold.Stop();
-            if (state.coldToken.value) state.cold.Tick(state.coldToken);
-            state.cold=nullptr; state.coldToken={}; state.round=0;
         }
         state.roots.clear(); state.rootCursor=0;
         state.islands=std::make_shared<taskbar::IslandLinks>();
