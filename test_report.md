@@ -9,6 +9,6 @@ MinGW GCC root build and CTest: success
 MinGW GCC modular build and CTest: success
 Security diagnostic self-test: success
 Build artifact integrity: success
-Source: e8c5cea88761a5af18c6369058a2b010590b08e3
-Run: https://github.com/rarnhe/mosaic-on-taskbar/actions/runs/50220641049
+Source: 5eaa89d723addbe1142a8431493a7d1fca8933ce
+Run: https://github.com/rarnhe/mosaic-on-taskbar/actions/runs/50235735279
 Live Explorer visual test: not performed
