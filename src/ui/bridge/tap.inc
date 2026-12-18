@@ -140,6 +140,8 @@ struct Tap:implements<Tap,IObjectWithSite,non_agile>{
                 check_hresult(result);
                 binding->advised=true;
             }
+            try { StartOwner(runtime,d.get()); }
+            catch (...) { LogException(L"Taskbar native owner discovery"); }
             // Seed cold discovery even when initial diagnostics contains only
             // overlay roots. Window.Current can be absent for desktop islands.
             try {

@@ -171,6 +171,64 @@ int testIslandLinks() {
     if (taskbarAncestor(links.find(replacement))!=b.window) return 373;
     return 0;
 }
+int testColdBridges() {
+    using namespace taskbar;
+    Fixture a(false),b(false),c(false);
+    Fixture* fixtures[]={&a,&b,&c};
+    std::vector<Bar> bars;
+    for (unsigned i=0;i<3;++i) {
+        auto& f=*fixtures[i];
+        f.start.HorizontalAlignment(HorizontalAlignment::Center);
+        f.root.Children().Append(f.start);
+        f.layoutAt(320);
+        const auto scale=f.root.XamlRoot().RasterizationScale();
+        Bar bar{reinterpret_cast<uintptr_t>(f.window),10+i,
+            {(double(i)-2)*320*scale,1032,320*scale,48*scale},i==2,true,i,GetCurrentThreadId()};
+        bar.bridge=reinterpret_cast<uintptr_t>(islandWindow(f.island));
+        bars.push_back(bar);
+    }
+    using taskbar_ipc::Mode;
+    taskbar_ipc::Frame frameData{{{Mode::normal,L"a",L"g"},{Mode::mosaic,L"z",L""},
+        {Mode::mosaic,L"v",L""},{Mode::mosaic,L"h",L""},
+        {Mode::mosaic,L"dd",L""},{Mode::mosaic,L"hh",L""}},HostLayout::Clock::now(),1};
+    Lifecycle life;
+    life.refresh(bars);
+    IslandLinks links;
+    if (links.contentFor(bars[0])) return 380;
+    for (unsigned i:{2u,0u,1u}) links.remember(fixtures[i]->island);
+    auto wrong=bars[0]; wrong.bridge=bars[1].bridge;
+    if (links.contentFor(wrong) || life.missing(GetCurrentThreadId()).size()!=3) return 381;
+    std::array<std::shared_ptr<int>,3> leases;
+    std::array<HostLayout,3> layouts;
+    for (unsigned pass=0;pass<4;++pass) {
+        Sleep(40);
+        for (auto const& bar:bars) {
+            auto i=bar.index;
+            auto content=links.contentFor(bar);
+            if (!content || content!=fixtures[i]->root) return 382;
+            auto grid=scan(content).host;
+            if (!grid || grid!=fixtures[i]->root) return 383;
+            if (!pass) leases[i]=std::make_shared<int>();
+            auto view=measure(grid,links.find(grid),&life,leases[i]);
+            if (std::wstring_view(view.source)!=L"bridge-hwnd") return 384;
+            auto& layout=layouts[i];
+            bool shown=layout.render(grid,view,frameData,true);
+            life.progress(leases[i],shown);
+            if (pass==3 && (!shown || layout.visibleMask!=3 || layout.first!=2*i+1)) return 385;
+        }
+    }
+    auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(HostLayout::Clock::now()-life.started);
+    std::cout<<"3 registered Islands, 6 slots: "<<elapsed.count()<<" ms"<<std::endl;
+    if (life.progress().shown!=3 || !life.missing(GetCurrentThreadId()).empty() ||
+        elapsed>=std::chrono::seconds(2)) return 386;
+    for (auto& layout:layouts) layout.clear();
+    leases[1].reset();
+    if (life.progress().shown!=2 || life.missing(GetCurrentThreadId()).size()!=1) return 387;
+    b.island.Content(nullptr);
+    if (links.contentFor(bars[1])) return 388;
+    b.island.Content(b.root);
+    return links.contentFor(bars[1])==b.root?0:389;
+}
 int testThreeDisplays() {
     using namespace taskbar;
     std::vector<Bar> bars{{3,30,{0,1032,1920,48},true,true},
@@ -745,6 +803,7 @@ int main(int argc,char** argv) {
         const int result=scenario=="mosaic-emoji"?testMosaicEmoji():
                          scenario=="composition-emoji"?testCompositionEmoji():
                          scenario=="composition-track"?testCompositionTrack():
+                         scenario=="cold-bridges"?testColdBridges():
                          scenario=="island-links"?testIslandLinks():
                          scenario=="three-displays"?testThreeDisplays():
                          scenario=="composition-mixed-track"?testCompositionMixedTrack():

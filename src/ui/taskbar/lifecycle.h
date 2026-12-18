@@ -11,6 +11,7 @@ namespace taskbar {
 struct TaskbarState {
     Bar bar;
     std::weak_ptr<int> observer;
+    bool displayed=false;
     unsigned strength=0;
     const wchar_t* source=L"none";
 };
@@ -28,6 +29,7 @@ class Lifecycle {
 
     static void detach(TaskbarState& s) {
         s.observer.reset();
+        s.displayed=false;
         s.strength=0;
         s.source=L"none";
     }
@@ -45,6 +47,33 @@ class Lifecycle {
         return {};
     }
 public:
+    const Clock::time_point started=Clock::now();
+    struct Progress { unsigned active=0,bound=0,shown=0; };
+    Progress progress(std::shared_ptr<int> const& lease={},bool shown=false) {
+        std::lock_guard lock(mutex);
+        Progress p;
+        for (auto& entry:windows) {
+            auto& s=entry.second;
+            if (!s.bar.active) continue;
+            ++p.active;
+            if (auto observer=s.observer.lock()) {
+                ++p.bound;
+                if (observer==lease) s.displayed=shown;
+                if (s.displayed) ++p.shown;
+            }
+        }
+        return p;
+    }
+    std::vector<Bar> missing(unsigned thread) {
+        std::lock_guard lock(mutex);
+        std::vector<Bar> result;
+        for (auto const& entry:windows) {
+            auto const& s=entry.second;
+            if (s.bar.active && s.bar.thread==thread && s.observer.expired())
+                result.push_back(s.bar);
+        }
+        return result;
+    }
     void publishStarts(std::vector<NativeStart> snapshot) {
         std::lock_guard lock(mutex);
         starts=std::move(snapshot);
@@ -119,6 +148,7 @@ public:
                 return out;
             }
             if (current) detach(*current);
+            target.displayed=false;
             target.observer=token;
             target.strength=strength;
             target.source=match.method;

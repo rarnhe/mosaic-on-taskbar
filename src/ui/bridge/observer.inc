@@ -129,3 +129,85 @@ void ObserveElement(FrameworkElement const& element,bool candidate,bool rootEven
     if (content) QueueRoot(content,runtime,named || rootEvent);
     if (!content || named || rootEvent) QueueRoot(watcher::rootOf(element),runtime,named || rootEvent);
 }
+
+// Drive discovery from the native owner even if the initial diagnostics
+// snapshot was delivered entirely to another XAML dispatcher.
+void ProbeOwner(std::shared_ptr<bridge::Runtime> const& runtime) {
+    auto& state=*LocalTaskbars();
+    auto& timer=state.cold;
+    if (runtime->stopping()) { timer.Stop(); return; }
+    const auto round=++state.round;
+    const auto missing=runtime->taskbars.missing(GetCurrentThreadId());
+    if (missing.empty() && round>2) { timer.Stop(); return; }
+    timer.Interval(std::chrono::milliseconds(round<12?80:round<16?200:round<20?1000:5000));
+    for (auto const& bar:missing) {
+        try {
+            HRESULT hr=S_FALSE;
+            const bool probe=round==1 || round==5 || round==12;
+            auto content=state.islands->contentFor(bar,probe,&hr);
+            if (probe || (content && round<=12))
+                Log(L"Taskbar reverse hwnd="+std::to_wstring(bar.window)+L" bridge="+
+                    std::to_wstring(bar.bridge)+L" nativeModel="+diagnostics::hr(hr)+
+                    L" content="+std::to_wstring(bool(content))+L" round="+std::to_wstring(round));
+            if (content) {
+                auto result=taskbar::scan(content);
+                for (auto const& grid:result.hosts) QueueTaskbar(grid,runtime);
+                for (auto const& tray:result.trays) QueueTaskbar(tray,runtime);
+            }
+        } catch (...) { if (round==1) LogException(L"Taskbar bridge lookup"); }
+    }
+    if (round==1 || round==4 || round==10 || round==15 || round==20) {
+        auto window=Windows::UI::Xaml::Window::Current();
+        if (window) QueueRoot(window.Content(),runtime,true);
+        // Revisit the owning thread's placeholder roots, including siblings
+        // outside Window.Content. Don't rearm foreign popup dispatchers.
+        const auto roots=state.roots;
+        for (auto const& root:roots) if (auto node=root.node.get()) QueueRoot(node,runtime,true);
+        if (round==15 && !missing.empty()) {
+            auto p=runtime->taskbars.progress();
+            Log(L"Taskbar cold pending="+std::to_wstring(missing.size())+
+                L" bound="+std::to_wstring(p.bound)+L" displayed="+std::to_wstring(p.shown)+
+                L"/"+std::to_wstring(p.active));
+        }
+    }
+}
+void StartOwner(std::shared_ptr<bridge::Runtime> const& runtime,IXamlDiagnostics* diagnosticsSite) {
+    const auto bars=taskbar::nativeBars();
+    if (std::none_of(bars.begin(),bars.end(),[](auto const& bar){
+        return bar.thread==GetCurrentThreadId();
+    })) return;
+    auto& state=*LocalTaskbars();
+    if (state.cold) return;
+    auto core=Windows::UI::Core::CoreWindow::GetForCurrentThread();
+    auto dispatcher=core?core.Dispatcher():Windows::UI::Core::CoreDispatcher{nullptr};
+    if (!dispatcher) {
+        auto window=Windows::UI::Xaml::Window::Current();
+        if (window) dispatcher=window.Dispatcher();
+    }
+    if (!dispatcher || !dispatcher.HasThreadAccess()) {
+        Log(L"Taskbar native owner has no CoreDispatcher");
+        return;
+    }
+    if (!runtime->trackUi(reinterpret_cast<uintptr_t>(get_abi(dispatcher)),LocalTaskbars(),
+        [dispatcher]{return ClearDispatcher(dispatcher);})) return;
+    state.cold=DispatcherTimer{};
+    state.cold.Interval(std::chrono::milliseconds(16));
+    state.coldToken=state.cold.Tick([owner=std::weak_ptr(runtime)](auto const& sender,auto const&) {
+        try {
+            if (auto active=owner.lock()) ProbeOwner(active);
+            else sender.template as<DispatcherTimer>().Stop();
+        } catch (...) { LogException(L"Taskbar owner scan"); }
+    });
+    state.cold.Start();
+    Log(L"Taskbar native owner discovery started");
+    com_ptr<::IInspectable> raw;
+    const auto hr=diagnosticsSite->GetUiLayer(raw.put());
+    LogHr(L"Taskbar owner GetUiLayer",hr);
+    if (SUCCEEDED(hr) && raw) {
+        auto node=raw.try_as<DependencyObject>();
+        if (!node || !node.Dispatcher().HasThreadAccess()) return;
+        if (auto element=node.try_as<FrameworkElement>())
+            ObserveElement(element,false,true,runtime,nullptr);
+        else QueueRoot(node,runtime,true);
+    }
+}

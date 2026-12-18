@@ -7,7 +7,7 @@ public:
 
     void listen(FrameworkElement const& target) {
         auto weak=weak_from_this();
-        timer.Interval(std::chrono::milliseconds(100));
+        timer.Interval(std::chrono::milliseconds(40));
         tickToken=timer.Tick([weak](auto const&, auto const&) {
             if (auto watch=weak.lock()) {
                 try { watch->tick(); } catch (...) {
@@ -154,6 +154,9 @@ private:
             L"TaskbarAl",RRF_RT_REG_DWORD,nullptr,&alignment,&bytes);
         const bool centered=result!=ERROR_SUCCESS || alignment!=0;
         const bool shown=state.render(host,view,*frame,centered);
+        if (state.samples>=4 && timer.Interval()!=std::chrono::milliseconds(100))
+            timer.Interval(std::chrono::milliseconds(100));
+        const auto progress=owner->taskbars.progress(lease,shown);
         std::wostringstream line;
         line<<L"Taskbar "<<(primary?L"primary":view.identity.bar?L"secondary":L"local")
             <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
@@ -176,7 +179,14 @@ private:
                 <<L" shown="<<((state.visibleMask>>i)&1);
         }
         auto status=line.str();
-        if (status!=lastStatus) {lastStatus=status;Log(status);}
+        if (status!=lastStatus) {
+            lastStatus=status;
+            const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
+                Clock::now()-owner->taskbars.started).count();
+            Log(status+L" bound="+std::to_wstring(progress.bound)+L" displayed="+
+                std::to_wstring(progress.shown)+L"/"+std::to_wstring(progress.active)+
+                L" runtimeMs="+std::to_wstring(elapsed));
+        }
     }
 };
 struct ThreadTaskbars {
@@ -186,6 +196,9 @@ struct ThreadTaskbars {
     DispatcherTimer discoveryTimer{nullptr};
     event_token discoveryToken{};
     size_t rootCursor=0;
+    DispatcherTimer cold{nullptr};
+    event_token coldToken{};
+    unsigned round=0;
 };
 std::shared_ptr<ThreadTaskbars> const& LocalTaskbars() {
     static thread_local auto state=std::make_shared<ThreadTaskbars>();
@@ -204,6 +217,11 @@ Windows::Foundation::IAsyncAction ClearDispatcher(Windows::UI::Core::CoreDispatc
             state.discoveryTimer.Stop();
             if (state.discoveryToken.value) state.discoveryTimer.Tick(state.discoveryToken);
             state.discoveryTimer=nullptr; state.discoveryToken={};
+        }
+        if (state.cold) {
+            state.cold.Stop();
+            if (state.coldToken.value) state.cold.Tick(state.coldToken);
+            state.cold=nullptr; state.coldToken={}; state.round=0;
         }
         state.roots.clear(); state.rootCursor=0;
         state.islands=std::make_shared<taskbar::IslandLinks>();
