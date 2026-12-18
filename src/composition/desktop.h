@@ -1,6 +1,8 @@
 #pragma once
 #include "../taskbar/native.h"
 #include "../interface/transport.h"
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.UI.h>
 #include "screen.h"
 #include <array>
 #include <memory>
@@ -44,44 +46,35 @@ inline bool systemOption(const wchar_t* path,const wchar_t* name,bool fallback) 
 inline bool centeredBar() {
     return systemOption(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",L"TaskbarAl",true);
 }
-// Project physical controls into the child window's local DIP space. Reserve
-// the reflected central group as the task list HWND can under-report icons.
-inline std::vector<Section> nativeSections(Bar const& b,double scale,bool centered,
-                                          layout::Box start,std::vector<layout::Box> const& controls) {
-    const bool up=b.client.height>b.client.width;
-    auto local=[&](layout::Box r){return fromScreen(r,b.client.x,b.client.y,scale);};
-    auto box=local(b.client);
-    auto flow=layout::flow(box,up);
-    if (!centerInside(start,b.client)) return {};
-    auto head=layout::flow(local(start),up);
-    if (centered && head.x<1) return {}; // unarranged secondary Start
-    const auto end=centered?(std::max)(head.x+head.width,flow.width-head.x):head.x+head.width;
-    std::vector<layout::Box> group{layout::flow({head.x,0,end-head.x,flow.height},up)};
-    auto occupied=group;
-    for (auto r:controls) if (centerInside(r,b.client)) occupied.push_back(local(r));
-    auto space=subtract(box,occupied,up);
-    std::vector<Section> result;
-    for (auto gap:slotsFor(space,flow,group,up,centered,local(start))) {
-        auto left=std::ceil(gap.first*scale),right=std::floor(gap.last*scale);
-        result.push_back({left/scale,0,(std::max)(0.,right-left)/scale,flow.height,scale,up});
-    }
-    return result;
+inline constexpr wchar_t childClass[]=L"MosaicOnTaskbar.Surface.v3";
+inline LRESULT CALLBACK surfaceProc(HWND h,UINT msg,WPARAM w,LPARAM l) noexcept {
+    if (msg==WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg==WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (msg==WM_ERASEBKGND) return 1;
+    if (msg==WM_NCCREATE)
+        SetWindowLongPtrW(h,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(
+            reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams));
+    if (msg==WM_NCDESTROY) SetWindowLongPtrW(h,GWLP_USERDATA,0);
+    return DefWindowProcW(h,msg,w,l);
 }
-inline std::vector<layout::Box> nativeControls(HWND parent) {
-    std::vector<layout::Box> boxes;
-    EnumChildWindows(parent,[](HWND h,LPARAM data)->BOOL {
-        wchar_t cls[96]{};
-        RECT r{};
-        if (!GetClassNameW(h,cls,96) || !IsWindowVisible(h) || !GetWindowRect(h,&r)) return TRUE;
-        std::wstring_view name(cls);
-        if (name==L"TrayNotifyWnd" || name==L"MSTaskListWClass" || name==L"ClockButton" ||
-            name==L"TrayDummySearchControl" || name==L"TrayShowDesktopButtonWClass") {
-            try { reinterpret_cast<std::vector<layout::Box>*>(data)->push_back(pixels(r)); }
-            catch (...) { return FALSE; }
-        }
-        return TRUE;
-    },reinterpret_cast<LPARAM>(&boxes));
-    return boxes;
+inline HWND createChild(Bar const& b,void* owner) {
+    WNDCLASSW wc{};
+    wc.hInstance=GetModuleHandleW(nullptr);
+    wc.lpszClassName=childClass;
+    wc.lpfnWndProc=surfaceProc;
+    if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) winrt::throw_last_error();
+    if (!validOwner(b)) throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE));
+    // Match the parent's DPI mode for creation only. Never reparent an
+    // existing top-level HWND or change the shell's styles or window proc.
+    const auto context=GetWindowDpiAwarenessContext(window(b));
+    const auto previous=SetThreadDpiAwarenessContext(context);
+    winrt::check_bool(previous!=nullptr);
+    auto child=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TRANSPARENT|WS_EX_NOREDIRECTIONBITMAP|WS_EX_NOPARENTNOTIFY,
+        childClass,L"",WS_CHILD|WS_DISABLED,0,0,1,1,window(b),nullptr,wc.hInstance,owner);
+    const auto error=GetLastError();
+    SetThreadDpiAwarenessContext(previous);
+    if (!child) throw winrt::hresult_error(error?HRESULT_FROM_WIN32(error):E_FAIL);
+    return child;
 }
 struct DesktopSurface {
     HWND child{};
@@ -89,10 +82,6 @@ struct DesktopSurface {
     winrt::Windows::UI::Composition::ContainerVisual root{nullptr};
     RenderLayout layout;
     Bar bar{};
-    std::weak_ptr<int> observation;
-    std::vector<Section> exact;
-    bool aligned=false,light=false;
-    double dpiScale=1;
 #ifdef TASKBAR_DIAGNOS
     std::wstring last;
 #endif
@@ -116,23 +105,20 @@ struct DesktopSurface {
         clipped=layout.pending;
         clipMask=layout.visibleMask;
     }
-    bool owns(HWND parent) const {
-        return child && IsWindow(child) && GetParent(child)==parent &&
+    bool ownsChild() const {
+        return child && GetWindowThreadProcessId(child,nullptr)==GetCurrentThreadId() &&
             GetWindowLongPtrW(child,GWLP_USERDATA)==reinterpret_cast<LONG_PTR>(this);
     }
+    bool owns(HWND parent) const {return ownsChild() && GetParent(child)==parent;}
     ~DesktopSurface() {
         try {layout.clear();if (target) target.Root(nullptr);} catch (...) {}
         root=nullptr;target=nullptr;
-        if (owns(reinterpret_cast<HWND>(bar.window))) DestroyWindow(child);
+        if (ownsChild()) DestroyWindow(child);
     }
     void attach(Bar const& b,winrt::Windows::UI::Composition::Compositor const& compositor) {
         bar=b;
-        auto parent=reinterpret_cast<HWND>(b.window);
-        winrt::check_bool(GetWindowThreadProcessId(parent,nullptr)==GetCurrentThreadId());
-        child=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TRANSPARENT|WS_EX_NOREDIRECTIONBITMAP,
-            L"STATIC",L"",WS_CHILD|WS_DISABLED,0,0,1,1,parent,nullptr,GetModuleHandleW(nullptr),nullptr);
-        winrt::check_bool(child!=nullptr);
-        SetWindowLongPtrW(child,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(this));
+        child=createChild(b,this);
+        winrt::check_bool(owns(window(b)) && validOwner(b));
         constexpr GUID iid{0x29e691fa,0x4567,0x4dca,{0xb3,0x19,0xd0,0xf2,0x07,0xeb,0x68,0x07}};
         winrt::com_ptr<DesktopInterop> api;
         winrt::check_hresult(compositor.as<::IUnknown>()->QueryInterface(iid,api.put_void()));
@@ -141,30 +127,23 @@ struct DesktopSurface {
         root.Clip(compositor.CreateInsetClip());
         target.Root(root);
     }
-    void refine(std::vector<Section> const& measured,layout::Box offset,bool centered,bool isLight,
-                std::shared_ptr<int> const& token) {
-        exact=measured;
-        for (auto& area:exact) {
-            auto shift=layout::flow(offset,area.vertical);
-            area.along+=shift.x;area.cross+=shift.y;
-        }
-        aligned=centered;light=isLight;observation=token;
-    }
-    bool paint(Bar const& b,double scale,bool centered,std::vector<Section> provisional,
-               taskbar_ipc::Frame const& frame,bool systemLight) {
-        if (!sameRect(b.client,bar.client,0) || scale!=dpiScale || aligned!=centered) observation.reset();
-        bar=b;dpiScale=scale;
-        const bool precise=!observation.expired();
-        layout.pending=precise?exact:std::move(provisional);
+    bool paint(Bar const& b,double scale,bool centered,std::vector<Section> measured,
+               taskbar_ipc::Frame const& frame,bool light) {
+        winrt::check_bool(owns(window(b)) && validOwner(b));
+        bar=b;
+        layout.pending=std::move(measured);
         layout.first=firstRegion(b.index,centered);
         const auto w=static_cast<int>(b.client.width),h=static_cast<int>(b.client.height);
         root.Size({float(w/scale),float(h/scale)});
         root.Scale({float(scale),float(scale),1});
-        const bool visible=layout.draw(root,precise?light:systemLight,frame);
+        const bool visible=layout.draw(root,light,frame);
+        winrt::check_bool(owns(window(b)));
         if (visible) updateClip(scale);
         RECT client{};
         GetClientRect(child,&client);
-        if (client.right!=w || client.bottom!=h || !!IsWindowVisible(child)!=visible)
+        const bool shown=(GetWindowLongPtrW(child,GWL_STYLE)&WS_VISIBLE)!=0;
+        if (client.right!=w || client.bottom!=h || shown!=visible ||
+            (visible && GetTopWindow(window(b))!=child))
             winrt::check_bool(SetWindowPos(child,HWND_TOP,0,0,w,h,SWP_NOACTIVATE|
                 (visible?SWP_SHOWWINDOW:SWP_HIDEWINDOW)));
         return visible;

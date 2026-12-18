@@ -12,121 +12,51 @@ int main(int argc, char** argv) {
     const std::string_view scenario=argc==2?argv[1]:"";
     if (scenario=="start-hwnd") {
         using namespace taskbar;
-        Bar b{397030,2,{-1920,1032,1920,48},false,false,1,7792};
-        Bar c{724416,3,{0,1032,1920,48},true,false,2,7792};
+        Bar b{397030,2,{-1920,1032,1920,48},false,1,7792,1234};
         b.startWindow=459326;b.startRect={-1203,1032,45,48};b.bridge=787180;
-        c.startWindow=1704800;c.startRect={739,1032,45,48};c.bridge=592808;
-        Evidence e;e.host={0,0,1920,48};e.start=Box{718,0,45,48};
-        if (!localPeer({*e.start,*e.start},1,{}) ||
-            !localPeer({{897.5,0,56.25,60},*e.start},1.25,{}) ||
-            localPeer({b.startRect,*e.start},1,{})) return 204;
-        Lifecycle l;l.refresh({c,b});
-        auto token=std::make_shared<int>();
-        auto m=l.bind(token,e,7792);
-        if (!m.identity.bar || m.identity.bar->index!=1 || std::wstring_view(m.source)!=L"start-hwnd") return 205;
-        b.startRect.x=-1181;
-        l.refresh({});l.refresh({b,c});
-        e.start->x=740;
-        if (l.bind(token,e,7792).identity.bar) return 206;
-        l.publishStarts({{b,{-1180,1032,45,48}},{c,{740,1032,45,48}}});
-        if (l.bind(token,e,7792).identity.bar) return 207;
-        e.window=c.window;e.bridge=c.bridge;
-        if (std::wstring_view(l.bind(token,e,7792).source)!=L"bridge-hwnd") return 208;
-        c.bridge=1234;l.refresh({c,b});e.window=e.bridge=0;
-        if (l.bind(token,e,7792).identity.bar) return 209;
-        return 0;
+        auto slots=nativeSections(b,1,true,{});
+        if (slots.size()!=2 || slots[0].length!=717 || slots[1].along!=1203) return 204;
+        Controls uia;
+        uia.start={-1224,1032,45,48};
+        uia.occupied={{-1920,1032,80,48},{-150,1032,150,48}};
+        slots=nativeSections(b,1,true,uia);
+        if (slots.size()!=2 || slots[0].along!=80 || slots[0].length!=616 ||
+            slots[1].along!=1224 || slots[1].length!=546) return 205;
+        // Local coordinates from another root must not displace Start.
+        uia.start={696,0,45,48};
+        return nativeSections(b,1,true,uia).front().length==637?0:206;
     }
     if (scenario=="native-association") {
         using namespace taskbar;
-        Bar a{1,10,{-3000,1872,1080,48},false,false,0,42};
-        Bar b{2,20,{-1920,1032,1920,48},false,false,1,42};
-        Bar c{3,30,{0,1032,1920,48},true,false,2,42};
-        Lifecycle life;
-        life.refresh({c,a,b});
-        auto left=std::make_shared<int>(),right=std::make_shared<int>();
-        Evidence e;
-        e.host={0,0,1920,48};
-        e.start=Box{840,0,48,48};
-        e.anchors.resize(7,{{840,0,48,48},{840,0,48,48}});
-        // Reproduce island=0, centers=0/7, equal sizes, same dispatcher.
-        if (life.bind(left,e,42).identity.bar) return 194;
-        NativeStart sb{b,{-1080,1032,48,48}},sc{c,{784,1032,48,48}};
-        life.publishStarts({sb});
-        if (life.bind(left,e,42).identity.bar) return 195;
-        life.publishStarts({sb,{c,{840,1032,48,48}}});
-        if (life.bind(left,e,42).identity.bar) return 196;
-        life.publishStarts({sc,sb});
-        auto B=life.bind(left,e,42);
-        if (!B.identity.bar || B.identity.bar->window!=2 || firstRegion(B.identity.bar->index,true)!=3 ||
-            std::wstring_view(B.source)!=L"native-start") return 197;
-        e.start->x=784;
-        auto C=life.bind(right,e,42);
-        if (!C.identity.bar || C.identity.bar->window!=3 || firstRegion(C.identity.bar->index,true)!=5) return 198;
-        life.refresh({});
-        life.refresh({b,c});
-        life.publishStarts({});
-        e.scale=1.25;
-        e.host={0,0,1536,38.4};
-        e.window=2;
-        if (std::wstring_view(life.bind(left,e,42).source)!=L"island-hwnd") return 203;
+        Bar b{2,20,{-1920,1032,1920,48},false,1,42,1234};
+        b.startRect={-1920,1032,48,48};
+        Controls legacy;
+        legacy.list={-1872,1032,1872,48};
+        if (!nativeSections(b,1,true,legacy).empty() || nativeSections(b,1,false,legacy)[0].length) return 194;
+        legacy.occupied={{-1872,1032,224,48},{-180,1032,180,48}};
+        legacy.hasButtons=true;
+        auto left=nativeSections(b,1,false,legacy);
+        if (left.size()!=1 || left[0].along!=272 || left[0].length!=1468) return 195;
+        legacy.start={-1224,1032,45,48};
+        auto center=nativeSections(b,1,true,legacy);
+        if (center.size()!=2 || center[0].along!=272 || center[1].along!=1224) return 196;
         return 0;
     }
     if (scenario=="hwnd-lifecycle") {
         using namespace taskbar;
-        std::vector<Bar> bars{{1,10,{-3000,1872,1080,48},false,false,0,42},
-                              {2,20,{-1920,1032,1920,48},false,false,1,42},
-                              {3,30,{0,1032,1920,48},true,false,2,42}};
-        std::vector<unsigned> order{0,1,2};
-        do {
-            Lifecycle lifetime;
-            lifetime.refresh(bars);
-            std::vector<std::shared_ptr<int>> hosts;
-            std::vector<Evidence> evidence(3);
-            for (unsigned i=0;i<3;++i) {
-                hosts.push_back(std::make_shared<int>());
-                evidence[i].host={0,0,bars[i].client.width,48};
-                evidence[i].anchors.resize(i?7:3,{{0,0,20,20},{}});
-            }
-            auto observe=[&](unsigned i){return lifetime.bind(hosts[i],evidence[i],42);};
-            // Neither horizontal host has any unique evidence yet.
-            if (observe(1).identity.bar || observe(2).identity.bar) return 180;
-            evidence[2].window=3;
-            for (auto i:order) observe(i);
-            evidence[2].window=0;
-            if (observe(1).identity.bar) return 189;
-            evidence[1].window=2;
-            for (auto i:order) {
-                auto a=observe(i);
-                if (a.count!=3 || !a.identity.bar || a.identity.bar->window!=i+1 ||
-                    firstRegion(a.identity.bar->index,true)!=1+2*i ||
-                    firstRegion(a.identity.bar->index,false)!=1+i) return 181;
-            }
-            auto direct=lifetime.bind(hosts[1],evidence[1],42);
-            if (!direct.identity.bar || std::wstring_view(direct.source)!=L"island-hwnd") return 191;
-            evidence[1].window=99;
-            if (observe(1).identity.bar) return 192;
-            evidence[1].window=0;
-            if (observe(1).identity.bar) return 193;
-            evidence[1].window=2;
-            if (!observe(1).identity.bar) return 190;
-            // Duplicate observer, template replacement, native removal and reordering.
-            if (lifetime.bind(std::make_shared<int>(),evidence[1],42).identity.bar) return 183;
-            hosts[1]=std::make_shared<int>();
-            auto rebound=observe(1);
-            if (!rebound.identity.bar || rebound.identity.bar->window!=2) return 184;
-            auto remaining=bars;
-            remaining.erase(remaining.begin()+1);
-            remaining.back().index=1;
-            lifetime.refresh(remaining);
-            if (observe(1).identity.bar) return 185;
-            auto c=observe(2);
-            if (c.count!=2 || !c.identity.bar || c.identity.bar->index!=1) return 186;
-            lifetime.refresh({});
-            if (observe(0).identity.bar || observe(2).count) return 187;
-            evidence[1].window=0;
-            lifetime.refresh(bars);
-            if (observe(1).identity.bar || observe(2).identity.bar) return 188;
-        } while (std::next_permutation(order.begin(),order.end()));
+        Bar a{1,10,{-3000,1872,1080,48},false,0,42,123};
+        a.startWindow=77;a.startRect={-2548,1872,45,48};a.bridge=1234;
+        auto b=a;
+        b.index=2;
+        if (!a.sameLayout(b)) return 180;
+        ++b.startRect.x;
+        if (!a.sameOwner(b) || a.sameLayout(b)) return 181;
+        b=a;++b.bridge;if (a.sameLayout(b)) return 182;
+        b=a;++b.process;if (a.sameOwner(b)) return 183;
+        b=a;++b.thread;if (a.sameOwner(b)) return 184;
+        b=a;++b.monitor;if (a.sameOwner(b)) return 185;
+        b=a;++b.client.width;if (a.sameLayout(b)) return 186;
+        b=a;++b.window;if (a.sameOwner(b)) return 187;
         return 0;
     }
     if (scenario=="mixed") {
@@ -153,65 +83,27 @@ int main(int argc, char** argv) {
         using namespace taskbar;
         // Native enumeration order C, B, A. All three can share a UI thread.
         std::vector<Box> monitors{{0,0,1920,1080},{-1920,0,1920,1080},{-3000,0,1080,1920}};
-        std::vector<Bar> bars{{3,30,{0,1032,1920,48},true,true},
-                              {2,20,{-1920,1032,1920,48},false,true},
-                              {1,10,{-3000,1872,1080,48},false,true}};
-        auto order=readingOrder(monitors);
-        for (unsigned i=0;i<order.size();++i) bars[order[i]].index=i;
-        for (auto const& b:bars) {
-            Evidence e;
-            e.host={0,0,b.client.width,48};
-            // Clipped buttons differ by more than the precise layout tolerance.
-            e.anchors={{{b.client.x+320,b.client.y+4,44,40},{318,0,48,48}},
-                       {{b.client.x+389,b.client.y+6,38,36},{384,0,48,48}}};
-            auto match=identify(bars,e);
-            if (!match.bar || match.votes!=2 || match.bar->window!=b.window ||
-                firstRegion(match.bar->index,true)!=b.window*2-1 ||
-                firstRegion(match.bar->index,false)!=b.window) return 111;
-            auto host=preciseHost(*match.bar,e);
-            if (!host || host->x!=b.client.x || host->y!=b.client.y) return 112;
-            e.host.width-=120;
-            if (preciseHost(*match.bar,e)) return 113;
-            e.anchors.clear();
-            auto cached=identify(bars,e,match.bar);
-            if (!cached.bar || cached.bar->window!=b.window) return 114;
-        }
-        // Primary C and the two secondaries are on distinct dispatchers.
-        Evidence e;e.host={0,0,1920,48};
-        bars[0].sameThread=false;
-        auto secondary=identify(bars,e);
-        if (!secondary.bar || secondary.bar->window!=2) return 115;
-        for (auto& b:bars) b.sameThread=b.primary;
-        auto primary=identify(bars,e);
-        if (!primary.bar || primary.bar->window!=3) return 116;
+        if (readingOrder(monitors)!=std::vector<size_t>{2,1,0}) return 110;
+        std::vector<size_t> perm{0,1,2};
+        do {
+            auto order=readingOrder({monitors[perm[0]],monitors[perm[1]],monitors[perm[2]]});
+            for (unsigned i=0;i<3;++i) {
+                if (perm[order[i]]!=2-i || firstRegion(i,true)!=2*i+1 ||
+                    firstRegion(i,false)!=i+1) return 111;
+            }
+        } while (std::next_permutation(perm.begin(),perm.end()));
         return 0;
     }
     if (scenario=="equal-bars") {
         using namespace taskbar;
-        std::vector<Bar> bars{{2,20,{-1920,1032,1920,48},false,true,0},
-                              {3,30,{0,1032,1920,48},true,true,1}};
-        Evidence e;e.host={0,0,1536,38.4};e.scale=1.25;
-        if (identify(bars,e).bar) return 117;
-        e.anchors={{{-970,1034,40,42},{752,0,38,38}}};
-        auto left=identify(bars,e);
-        if (!left.bar || left.bar->window!=2) return 118;
-        e.anchors.push_back({{940,1034,40,42},{752,0,38,38}});
-        if (identify(bars,e).bar) return 119;
-        auto held=identify(bars,e,left.bar);
-        if (!held.bar || held.bar->window!=2) return 120;
-        e.window=3;
-        auto direct=identify(bars,e,left.bar);
-        if (!direct.bar || direct.bar->window!=3) return 121;
-        e.window=99;e.anchors.clear();
-        bars[0].monitor=40; // stale cached handle
-        if (identify(bars,e,left.bar).bar) return 122;
-        e.anchors={{{-12,1036,24,40},{0,0,24,40}}}; // center exactly x=0
-        auto edge=identify(bars,e);
-        if (!edge.bar || edge.bar->window!=3) return 123;
-        bars.push_back({4,50,{1920,1032,1920,48},false,true,2});
-        e.anchors={{{2460,1036,24,40},{0,0,24,40}}};
-        auto right=identify(bars,e);
-        if (!right.bar || right.bar->window!=4) return 124;
+        Bar b{2,20,{-1920,1032,1920,48},false,1,42,123};
+        Bar c{3,30,{0,1032,1920,48},true,2,42,123};
+        b.startRect={-1080,1032,48,48};c.startRect={840,1032,48,48};
+        if (b.sameOwner(c) || b.sameLayout(c) || firstRegion(b.index,true)!=3 ||
+            firstRegion(c.index,true)!=5) return 117;
+        if (nativeSections(b,1.25,true,{})!=nativeSections(c,1.25,true,{})) return 118;
+        Box edge{-12,1036,24,40};
+        if (centerInside(edge,b.client) || !centerInside(edge,c.client)) return 119;
         return 0;
     }
     if (scenario=="regions") {

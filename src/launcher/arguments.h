@@ -2,7 +2,7 @@
 #include "../interface/transport.h"
 
 namespace launcher_cli {
-enum class Action { startup, selfTest, display, usage, invalid };
+enum class Action { startup, stop, selfTest, display, usage, invalid };
 struct Command {
     Action action=Action::usage;
     std::vector<taskbar_ipc::Display> slots;
@@ -13,6 +13,7 @@ inline Command parse(int count,wchar_t const* const* args) {
     if (count==0) return {Action::startup};
     if (count<0) return {};
     if (count==1 && std::wstring_view(args[0])==L"--self-test") return {Action::selfTest};
+    if (count==1 && std::wstring_view(args[0])==L"--exit") return {Action::stop};
     Command command{Action::display};
     if (size_t(count)>maxSlots || std::wstring_view(args[0]).starts_with(L"--")) return {};
     bool any=false;

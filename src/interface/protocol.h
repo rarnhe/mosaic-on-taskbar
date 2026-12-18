@@ -10,10 +10,12 @@
 #include <utility>
 
 namespace taskbar_ipc {
-#ifdef TASKBAR_DIAGNOS
-inline constexpr wchar_t windowClass[]=L"MosaicOnTaskbar.Diagnos.v2";
+#if defined(TASKBAR_TEST_HOST)
+inline constexpr wchar_t windowClass[]=L"MosaicOnTaskbar.Test.v3";
+#elif defined(TASKBAR_DIAGNOS)
+inline constexpr wchar_t windowClass[]=L"MosaicOnTaskbar.Diagnos.v3";
 #else
-inline constexpr wchar_t windowClass[]=L"MosaicOnTaskbar.Display.v2";
+inline constexpr wchar_t windowClass[]=L"MosaicOnTaskbar.Display.v3";
 #endif
 inline constexpr uint16_t packetVersion=1;
 enum class PacketKind : uint16_t {clear=0,normal=1,mosaic=2};

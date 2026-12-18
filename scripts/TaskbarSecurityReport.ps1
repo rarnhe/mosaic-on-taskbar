@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if (!$BinaryDirectory) { $BinaryDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'out/build/x64-mingw' }
 if (!$OutputPath) { $OutputPath = Join-Path $BinaryDirectory 'TaskbarSecurity.log' }
-$names = @('MosaicTaskbar.exe','MosaicTaskbar.dll','MosaicTaskbarDiagnos.exe','MosaicTaskbarDiagnos.dll')
+$names = @('MosaicTaskbar.exe','MosaicTaskbarDiagnos.exe')
 $lines = [System.Collections.Generic.List[string]]::new()
 function Add-Line([string]$Text) { $lines.Add($Text) }
 function Add-Section([string]$Title, [scriptblock]$Read) {
@@ -46,7 +46,7 @@ function Get-BinaryReport([string]$Directory) {
 }
 function Get-ProjectMatches($Records) {
     # Only show events mentioning this product. Do not dump unrelated threats.
-    $pattern = '(?i)MosaicTaskbar(?:Diagnos)?\.(?:exe|dll)'
+    $pattern = '(?i)MosaicTaskbar(?:Diagnos)?\.exe'
     foreach ($record in $Records) {
         $fields = @($record.Message, $record.ProcessName) + @($record.Resources)
         if ($fields -match $pattern) { $record }
@@ -71,9 +71,9 @@ function Get-TaskbarRecords([string[]]$Records,[datetime]$Start) {
     }
 }
 if ($SelfTest) {
-    $sample = @([pscustomobject]@{Message='Detected MosaicTaskbarDiagnos.dll'},[pscustomobject]@{Message='Other application'})
+    $sample = @([pscustomobject]@{Message='Detected MosaicTaskbarDiagnos.exe'},[pscustomobject]@{Message='Other application'})
     if (@(Get-ProjectMatches $sample).Count -ne 1) { throw 'Project filter test failed' }
-    $resource = [pscustomobject]@{Resources=@('file:_C:\other.exe','file:_C:\test\MosaicTaskbarDiagnos.dll');ProcessName='explorer.exe'}
+    $resource = [pscustomobject]@{Resources=@('file:_C:\other.exe','file:_C:\test\MosaicTaskbarDiagnos.exe');ProcessName='explorer.exe'}
     if (@(Get-ProjectMatches @($resource)).Count -ne 1) { throw 'Resource match failed' }
     $sampleLog = @('2026-11-25T18:1:11.449Z pid=18832 Launcher: Explorer PID=7640','2026-11-25T17:15:41.348Z old')
     $cutoff = [datetime]::new(2026,11,25,18,0,0,[DateTimeKind]::Utc)
@@ -134,12 +134,12 @@ Add-Section 'Recent product-related AppLocker events' {
     "Total events in selected categories: $($events.Count)"
     Get-ProjectMatches ($events | Select-Object TimeCreated,Id,Message) | Format-List
 }
-Add-Section 'Recent bridge initialization and error milestones (UTC in source)' {
+Add-Section 'Recent resident initialization and error milestones (UTC in source)' {
     $path = Join-Path $BinaryDirectory 'Taskbar.log'
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { 'Taskbar log missing.' }
     else {
         Get-TaskbarRecords @(Get-Content -LiteralPath $path -Tail 20000) $start |
-            Where-Object { $_ -match 'Launcher:|VisualDiagConnection\d+|DllGetClassObject|SetSite|AdviseVisualTreeChange|exception|Taskbar (discovery|target|primary|secondary|local|anchor|layout|UI cleanup)' } |
+            Where-Object { $_ -match 'HRESULT=|Taskbar (resident|desktop|surface|Composition)' } |
             Select-Object -Last 100
     }
 }

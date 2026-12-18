@@ -100,7 +100,7 @@ jobs:
           if (Test-Path out/build/build_mingw) { throw 'Legacy delivery directory must not exist' }
           cmake "-DDELIVERY_DIR=$PWD/out/build/x64-mingw" -P tests/hash_delivery.cmake
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($name in @('MosaicTaskbar.exe','MosaicTaskbar.dll','MosaicTaskbarDiagnos.exe','MosaicTaskbarDiagnos.dll')) {
+          foreach ($name in @('MosaicTaskbar.exe','MosaicTaskbarDiagnos.exe')) {
             $actual = (Get-FileHash "out/build/x64-mingw/$name").Hash
             $expected = ((Get-Content "out/build/x64-mingw/$name.sha256") -split '\s+')[0]
             if ($actual -ne $expected) { throw "Build hash mismatch: $name" }
@@ -108,7 +108,7 @@ jobs:
       - name: Report
         if: always()
         run: |
-          @('# MosaicTaskbar — modular and generated test report','', 'Generated sources: ${{ steps.generate.outcome }}','MSVC root build: ${{ steps.build.outcome }}','MSVC root CTest: ${{ steps.test.outcome }}','MSVC modular build: ${{ steps.modular_build.outcome }}','MSVC modular CTest: ${{ steps.modular_test.outcome }}','MinGW GCC root build and CTest: ${{ steps.gcc_root.outcome }}','MinGW GCC modular build and CTest: ${{ steps.gcc_modular.outcome }}','Security diagnostic self-test: ${{ steps.security.outcome }}','Pairs tested by each CTest suite: MosaicTaskbar.exe + MosaicTaskbar.dll, MosaicTaskbarDiagnos.exe + MosaicTaskbarDiagnos.dll','Build artifact integrity: ${{ steps.copy.outcome }}','Source: ${{ github.event.pull_request.head.sha }}','Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}','Live Explorer visual test: not performed') | Set-Content test_report.md
+          @('# MosaicTaskbar — modular and generated test report','', 'Generated sources: ${{ steps.generate.outcome }}','MSVC root build: ${{ steps.build.outcome }}','MSVC root CTest: ${{ steps.test.outcome }}','MSVC modular build: ${{ steps.modular_build.outcome }}','MSVC modular CTest: ${{ steps.modular_test.outcome }}','MinGW GCC root build and CTest: ${{ steps.gcc_root.outcome }}','MinGW GCC modular build and CTest: ${{ steps.gcc_modular.outcome }}','Security diagnostic self-test: ${{ steps.security.outcome }}','Standalone GUI apps tested by each CTest suite: MosaicTaskbar.exe, MosaicTaskbarDiagnos.exe','Build artifact integrity: ${{ steps.copy.outcome }}','Source: ${{ github.event.pull_request.head.sha }}','Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}','Live Explorer visual test: not performed') | Set-Content test_report.md
           Get-Content test_report.md >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v5
         if: always()
@@ -121,9 +121,7 @@ jobs:
           name: native-taskbar-release
           path: |
             out/build/x64-mingw/MosaicTaskbar.exe
-            out/build/x64-mingw/MosaicTaskbar.dll
             out/build/x64-mingw/MosaicTaskbarDiagnos.exe
-            out/build/x64-mingw/MosaicTaskbarDiagnos.dll
             out/build/x64-mingw/*.sha256
             scripts/TaskbarSecurityReport.ps1
             test_report.md

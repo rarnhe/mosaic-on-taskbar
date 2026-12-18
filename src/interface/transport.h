@@ -75,12 +75,7 @@ public:
         return true;
     }
 };
-enum class SendResult { accepted, absent, rejected, startupFailed };
-inline DWORD taskbarPid() {
-    DWORD pid{};
-    GetWindowThreadProcessId(FindWindowW(L"Shell_TrayWnd",nullptr),&pid);
-    return pid;
-}
+enum class SendResult { accepted, absent, rejected };
 inline HWND findEndpoint(DWORD ownerPid) {
     if (!ownerPid) return nullptr;
     HWND after=nullptr;
@@ -91,36 +86,14 @@ inline HWND findEndpoint(DWORD ownerPid) {
     }
     return nullptr;
 }
-// Retry only absence. A rejected message might already have reached an older
-// or busy receiver; do not attach another DLL or replay it in that case.
-template<class Send,class Start>
-SendResult deliverWithStartup(Send send,Start start,DWORD timeoutMs=5000,DWORD pollMs=50) {
-    auto result=send();
-    if (result!=SendResult::absent) return result;
-    if (!start()) return SendResult::startupFailed;
-    const auto began=GetTickCount64();
-    for (;;) {
-        result=send();
-        if (result!=SendResult::absent) return result;
-        const auto elapsed=GetTickCount64()-began;
-        if (elapsed>=timeoutMs) return SendResult::absent;
-        const auto remaining=static_cast<DWORD>(timeoutMs-elapsed);
-        Sleep(pollMs && pollMs<remaining ? pollMs : remaining);
-    }
-}
 inline SendResult sendPayload(DWORD ownerPid,COPYDATASTRUCT& data) {
     if (!ownerPid) return SendResult::rejected;
-    HWND after=nullptr;
-    while ((after=FindWindowExW(HWND_MESSAGE,after,windowClass,nullptr))!=nullptr) {
-        DWORD pid{};
-        GetWindowThreadProcessId(after,&pid);
-        if (pid!=ownerPid) continue;
-        DWORD_PTR result{};
-        const auto ok=SendMessageTimeoutW(after,WM_COPYDATA,0,reinterpret_cast<LPARAM>(&data),
-            SMTO_BLOCK|SMTO_ABORTIFHUNG,2000,&result);
-        return ok && result==1 ? SendResult::accepted : SendResult::rejected;
-    }
-    return SendResult::absent;
+    auto endpoint=findEndpoint(ownerPid);
+    if (!endpoint) return SendResult::absent;
+    DWORD_PTR result{};
+    const auto ok=SendMessageTimeoutW(endpoint,WM_COPYDATA,0,reinterpret_cast<LPARAM>(&data),
+        SMTO_BLOCK|SMTO_ABORTIFHUNG|SMTO_ERRORONEXIT,2000,&result);
+    return ok && result==1 ? SendResult::accepted : SendResult::rejected;
 }
 inline SendResult sendSlots(DWORD ownerPid,std::vector<Display> const& slots) {
     auto payload=encodeSlots(slots);
