@@ -7,7 +7,7 @@ public:
 
     void listen(FrameworkElement const& target) {
         auto weak=weak_from_this();
-        timer.Interval(std::chrono::milliseconds(40));
+        timer.Interval(std::chrono::milliseconds(taskbar::trayFrame(get_class_name(target),target.Name())?100:40));
         tickToken=timer.Tick([weak](auto const&, auto const&) {
             if (auto watch=weak.lock()) {
                 try { watch->tick(); } catch (...) {
@@ -137,6 +137,7 @@ private:
             nextProbe=now+std::chrono::seconds(2u<<probes++);
         }
         if (!view.identity.bar) {
+            if (timer.Interval()!=std::chrono::milliseconds(100)) timer.Interval(std::chrono::milliseconds(100));
             if (state.binding) state.clear();
             auto status=L"Taskbar waiting for physical taskbar identity match="+
                 std::wstring(view.identity.method)+L" taskbars="+std::to_wstring(view.barCount)+

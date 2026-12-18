@@ -92,6 +92,10 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 
 冷启动会扫描诊断根、上层视觉树和可用的窗口内容，单次扫描收集多个独立宿主。首轮重试间隔 50ms，后续逐步退避。若 Explorer 尚未公开任务栏视觉树，仍需等待后续通知。日志中的 `hosts` 为该次扫描发现的宿主数量。
 
+冷启动时，任务栏所属的 UI 线程独立查询未绑定的原生窗口。程序尝试从 ContentBridge 的 `OBJID_NATIVEOM` 获取 DesktopWindowXamlSource，也会检查诊断事件已登记的来源。只有核实 Island 句柄属于该 Bridge、顶层窗口一致且 Content 可用时才扫描对应的树。日志中 `Taskbar reverse` 的 `content=1` 表示反查到了内容，`nativeModel=0x00000000` 表示本次原生对象查询成功。Explorer 不保证提供该接口，未提供时仍使用诊断树及下述定位机制。
+
+三屏冷启动目标为 2 秒内显示全部六个非空区域。真实验证从 Launcher 启动计时，检查三条不同 HWND 的 `shown=1` 记录及 `displayed=3/3`。后者统计每条任务栏至少一个可见区域，`runtimeMs` 从 DLL 运行时创建时算起。CI 的 `taskbar_cold_three_bridges` 使用三个真实 XAML Island 和测试窗口提供的原生对象，在宿主就绪后计时，包含反查、四次稳定采样及六个区域的绘制提交。该测试不含 Explorer 连接、真实桌面诊断回调延迟或屏幕呈现时间。
+
 原生快照同步读取 Start 子窗口与 DesktopWindowContentBridge。仅在 Island 窗口的父链命中该 Bridge 时使用 `bridge-hwnd`，同尺寸的 Bridge 矩形本身不用于分配。缺少直接关联时先用 Start 子窗口矩形匹配（`start-hwnd`，允许 2px 偏差）。若同尺寸候选的 Start 位置相同，保留歧义。与本地布局或其缩放值一致的 AutomationPeer 矩形计入 `localPeers`，不参与物理坐标投票。
 
 作为备用路径，后台线程从本进程各任务栏 HWND 查询 UI Automation 的 StartButton 屏幕矩形，按缩放比例与 XAML 内的 Start 边界比较。同尺寸候选必须都有有效观测且仅一处匹配，日志显示 `source=native-start`。查询分批执行，启动时采样，未定位的宿主每次请求最多重试四次。匹配失败仍可使用物理中心、缓存、线程类别和尺寸。

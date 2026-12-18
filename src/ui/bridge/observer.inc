@@ -178,8 +178,21 @@ void StartOwner(std::shared_ptr<bridge::Runtime> const& runtime,IXamlDiagnostics
     })) return;
     auto& state=*LocalTaskbars();
     if (state.cold) return;
-    auto core=Windows::UI::Core::CoreWindow::GetForCurrentThread();
-    auto dispatcher=core?core.Dispatcher():Windows::UI::Core::CoreDispatcher{nullptr};
+    DependencyObject node{nullptr};
+    try {
+        com_ptr<::IInspectable> raw;
+        const auto hr=diagnosticsSite->GetUiLayer(raw.put());
+        LogHr(L"Taskbar owner GetUiLayer",hr);
+        if (SUCCEEDED(hr) && raw) {
+            auto layer=raw.try_as<DependencyObject>();
+            if (layer && layer.Dispatcher() && layer.Dispatcher().HasThreadAccess()) node=layer;
+        }
+    } catch (...) { LogException(L"Taskbar diagnostics layer"); }
+    auto dispatcher=node?node.Dispatcher():Windows::UI::Core::CoreDispatcher{nullptr};
+    if (!dispatcher) {
+        auto core=Windows::UI::Core::CoreWindow::GetForCurrentThread();
+        if (core) dispatcher=core.Dispatcher();
+    }
     if (!dispatcher) {
         auto window=Windows::UI::Xaml::Window::Current();
         if (window) dispatcher=window.Dispatcher();
@@ -200,12 +213,7 @@ void StartOwner(std::shared_ptr<bridge::Runtime> const& runtime,IXamlDiagnostics
     });
     state.cold.Start();
     Log(L"Taskbar native owner discovery started");
-    com_ptr<::IInspectable> raw;
-    const auto hr=diagnosticsSite->GetUiLayer(raw.put());
-    LogHr(L"Taskbar owner GetUiLayer",hr);
-    if (SUCCEEDED(hr) && raw) {
-        auto node=raw.try_as<DependencyObject>();
-        if (!node || !node.Dispatcher().HasThreadAccess()) return;
+    if (node) {
         if (auto element=node.try_as<FrameworkElement>())
             ObserveElement(element,false,true,runtime,nullptr);
         else QueueRoot(node,runtime,true);

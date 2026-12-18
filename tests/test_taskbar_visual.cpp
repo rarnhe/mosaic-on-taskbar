@@ -11,12 +11,35 @@ struct Fixture {
     Hosting::DesktopWindowXamlSource island;
     Grid root,button,panel,widget,start;
     TextBlock title,message;
-    explicit Fixture(bool withWidget=true) {
+    // Optional test-only native object provider. Real Explorer versions can
+    // decline this request, which is covered by the source-list test.
+    HWND provider{};
+    winrt::com_ptr<::IUnknown> providerObject;
+    static LRESULT CALLBACK providerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
+        if (msg==WM_GETOBJECT && static_cast<DWORD>(lp)==static_cast<DWORD>(OBJID_NATIVEOM)) {
+            auto object=reinterpret_cast<IUnknown*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+            if (object) return LresultFromObject(IID_IUnknown,wp,object);
+        }
+        return DefWindowProcW(hwnd,msg,wp,lp);
+    }
+    explicit Fixture(bool withWidget=true,bool expose=false) {
         window=CreateWindowExW(0,L"STATIC",L"MosaicTaskbar XAML layout test",WS_POPUP,0,0,400,80,
                               nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
         winrt::check_bool(window!=nullptr);
         auto native=island.as<IDesktopWindowXamlSourceNative>();
-        winrt::check_hresult(native->AttachToWindow(window));
+        if (expose) {
+            WNDCLASSW wc{};
+            wc.lpfnWndProc=providerProc;
+            wc.hInstance=GetModuleHandleW(nullptr);
+            wc.lpszClassName=L"MosaicTestBridge";
+            winrt::check_bool(RegisterClassW(&wc)!=0 || GetLastError()==ERROR_CLASS_ALREADY_EXISTS);
+            provider=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD|WS_VISIBLE,0,0,400,80,
+                                     window,nullptr,wc.hInstance,nullptr);
+            winrt::check_bool(provider!=nullptr);
+            providerObject=island.as<::IUnknown>();
+            SetWindowLongPtrW(provider,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(providerObject.get()));
+        }
+        winrt::check_hresult(native->AttachToWindow(provider?provider:window));
         HWND child{};
         winrt::check_hresult(native->get_WindowHandle(&child));
         winrt::check_bool(SetWindowPos(child,nullptr,0,0,400,80,SWP_NOZORDER|SWP_NOACTIVATE|SWP_SHOWWINDOW));
@@ -40,7 +63,10 @@ struct Fixture {
         island.Content(root);
         layoutAt(320);
     }
-    ~Fixture() { island.Close(); DestroyWindow(window); }
+    ~Fixture() {
+        if (provider) SetWindowLongPtrW(provider,GWLP_USERDATA,0);
+        island.Close(); DestroyWindow(window);
+    }
     void layoutAt(float width) {
         root.Width(width); root.Measure({width,48}); root.Arrange({0,0,width,48}); root.UpdateLayout();
     }
@@ -173,7 +199,7 @@ int testIslandLinks() {
 }
 int testColdBridges() {
     using namespace taskbar;
-    Fixture a(false),b(false),c(false);
+    Fixture a(false,true),b(false,true),c(false,true);
     Fixture* fixtures[]={&a,&b,&c};
     std::vector<Bar> bars;
     for (unsigned i=0;i<3;++i) {
@@ -184,7 +210,7 @@ int testColdBridges() {
         const auto scale=f.root.XamlRoot().RasterizationScale();
         Bar bar{reinterpret_cast<uintptr_t>(f.window),10+i,
             {(double(i)-2)*320*scale,1032,320*scale,48*scale},i==2,true,i,GetCurrentThreadId()};
-        bar.bridge=reinterpret_cast<uintptr_t>(islandWindow(f.island));
+        bar.bridge=reinterpret_cast<uintptr_t>(f.provider);
         bars.push_back(bar);
     }
     using taskbar_ipc::Mode;
@@ -195,7 +221,15 @@ int testColdBridges() {
     life.refresh(bars);
     IslandLinks links;
     if (links.contentFor(bars[0])) return 380;
-    for (unsigned i:{2u,0u,1u}) links.remember(fixtures[i]->island);
+    // No source callbacks. Obtain all three from their HWND, in a different
+    // order from physical numbering, then exercise the weak cache below.
+    for (unsigned i:{2u,0u,1u}) {
+        HRESULT hr=S_FALSE;
+        if (links.contentFor(bars[i],true,&hr)!=fixtures[i]->root) {
+            std::cerr<<"native model hr="<<std::hex<<hr<<std::endl;
+            return 390;
+        }
+    }
     auto wrong=bars[0]; wrong.bridge=bars[1].bridge;
     if (links.contentFor(wrong) || life.missing(GetCurrentThreadId()).size()!=3) return 381;
     std::array<std::shared_ptr<int>,3> leases;
@@ -218,7 +252,7 @@ int testColdBridges() {
         }
     }
     auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(HostLayout::Clock::now()-life.started);
-    std::cout<<"3 registered Islands, 6 slots: "<<elapsed.count()<<" ms"<<std::endl;
+    std::cout<<"3 test native providers, 6 slots: "<<elapsed.count()<<" ms"<<std::endl;
     if (life.progress().shown!=3 || !life.missing(GetCurrentThreadId()).empty() ||
         elapsed>=std::chrono::seconds(2)) return 386;
     for (auto& layout:layouts) layout.clear();
