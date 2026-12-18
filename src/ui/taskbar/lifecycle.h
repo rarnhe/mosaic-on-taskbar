@@ -22,6 +22,9 @@ struct Assignment {
 class Lifecycle {
     std::mutex mutex;
     std::map<uintptr_t,TaskbarState> windows;
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point sampled{};
+    std::vector<NativeStart> starts;
 
     static void detach(TaskbarState& s) {
         s.observer.reset();
@@ -42,6 +45,11 @@ class Lifecycle {
         return {};
     }
 public:
+    void publishStarts(std::vector<NativeStart> snapshot) {
+        std::lock_guard lock(mutex);
+        starts=std::move(snapshot);
+        sampled=Clock::now();
+    }
     // Called by the native receiver even when no XAML targets are loaded.
     void refresh(std::vector<Bar> const& snapshot) {
         std::lock_guard lock(mutex);
@@ -78,7 +86,14 @@ public:
             match.method=L"waiting-for-island-hwnd";
             return out;
         }
-        match=identify(bars,e,current?std::optional<Bar>{current->bar}:std::nullopt);
+        if (!e.window) {
+            if (!current || current->strength<6) match=pointerMatch(bars,e);
+            if (!match.bar && current && current->strength>=4)
+                match={current->bar,L"cached"};
+            if (!match.bar && Clock::now()-sampled<std::chrono::seconds(2))
+                match=nativeStartMatch(bars,e,starts);
+        }
+        if (!match.bar) match=identify(bars,e,current?std::optional<Bar>{current->bar}:std::nullopt);
         // A single taskbar can host a clipped Grid with no size match.
         if (!match.bar && bars.size()==1 && !match.votes && !e.window)
             match={bars.front(),L"single-window"};
@@ -87,14 +102,21 @@ public:
         if (!match.bar) return out;
         auto& target=windows.at(match.bar->window);
         const std::wstring_view method=match.method;
-        const unsigned strength=method==L"island-hwnd"?4u:method==L"physical-center"?3u:
+        const unsigned strength=method==L"island-hwnd"?6u:method==L"pointer-hwnd"?5u:
+                                method==L"native-start"?4u:method==L"physical-center"?3u:
                                 method==L"unique-remaining"?1u:2u;
         if (current!=&target) {
-            if (current) detach(*current);
             if (!target.observer.expired() && target.strength>=strength) {
+                if (current && strength<6) {
+                    out.identity={current->bar,L"cached"};
+                    out.source=current->source;
+                    return out;
+                }
+                if (current) detach(*current);
                 match={{},L"already-bound"};
                 return out;
             }
+            if (current) detach(*current);
             target.observer=token;
             target.strength=strength;
             target.source=match.method;

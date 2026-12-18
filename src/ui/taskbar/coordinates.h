@@ -61,11 +61,13 @@ struct Mapping {
 // Diagnostics may expose the DesktopWindowXamlSource itself as a root.
 // Its native child is useful only when its top-level ancestor is a live
 // taskbar from this Explorer process (checked against nativeBars).
-inline HWND islandWindow(winrt::Windows::Foundation::IInspectable const& source) noexcept {
+inline HWND islandWindow(winrt::Windows::Foundation::IInspectable const& source,HRESULT* status=nullptr) noexcept {
     if (!source) return nullptr;
     auto native=source.try_as<IDesktopWindowXamlSourceNative>();
     HWND child{};
-    if (!native || FAILED(native->get_WindowHandle(&child))) return nullptr;
+    const HRESULT hr=native?native->get_WindowHandle(&child):E_NOINTERFACE;
+    if (status) *status=hr;
+    if (FAILED(hr)) return nullptr;
     return child;
 }
 inline HWND taskbarAncestor(HWND child) {
@@ -77,6 +79,10 @@ inline HWND taskbarAncestor(HWND child) {
 // Diagnostics can announce a source before it has Content, or after the
 // TaskbarFrame scan has already finished. Resolve by live XamlRoot identity,
 // never by callback order. Weak references stay on the owning UI thread.
+struct IslandTrace {
+    unsigned live=0,withContent=0,matched=0;
+    HRESULT hr=S_FALSE;
+};
 class IslandLinks {
     using Source=Hosting::DesktopWindowXamlSource;
     std::vector<winrt::weak_ref<Source>> sources;
@@ -87,7 +93,7 @@ public:
         for (auto const& weak:sources) if (weak.get()==source) return;
         sources.push_back(winrt::make_weak(source));
     }
-    HWND find(UIElement const& target) const {
+    HWND find(UIElement const& target,IslandTrace* trace=nullptr) const {
         auto root=target?target.XamlRoot():XamlRoot{nullptr};
         if (!root) return nullptr;
         // Reading Content may dispatch further diagnostics callbacks.
@@ -96,11 +102,15 @@ public:
             try {
                 auto source=weak.get();
                 if (!source) continue;
+                if (trace) ++trace->live;
                 auto content=source.Content();
+                if (trace && content) ++trace->withContent;
                 if (!content || content.XamlRoot()!=root) continue;
-                auto child=islandWindow(source);
+                if (trace) ++trace->matched;
+                auto child=islandWindow(source,trace?&trace->hr:nullptr);
                 if (taskbarAncestor(child)) return child;
-            } catch (winrt::hresult_error const&) {
+            } catch (winrt::hresult_error const& ex) {
+                if (trace) trace->hr=ex.code();
                 // Closed or detached while its replacement is being attached.
             }
         }
@@ -154,6 +164,8 @@ struct Surface {
     Match identity;
     const wchar_t* source=L"none";
     bool precise=false;
+    std::vector<Anchor> anchors;
+    double scale=1;
     Origin origin() const {
         if (identity.bar) {
             MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
@@ -187,7 +199,7 @@ inline void constrain(Surface& view,std::vector<Mapping> const& compatible) {
     for (auto const& m:compatible) addTray(m,view.native.boxes);
 }
 inline Surface measure(Grid const& host,HWND island=nullptr,Lifecycle* lifetime=nullptr,
-                       std::shared_ptr<int> const& token={},bool allowElimination=false) {
+                       std::shared_ptr<int> const& token={},bool allowElimination=false,PointerHit hit={}) {
     Surface view;
     if (!host || !watcher::visible(host) || !layout::validSize(host.ActualWidth(),host.ActualHeight()))
         return view;
@@ -199,7 +211,9 @@ inline Surface measure(Grid const& host,HWND island=nullptr,Lifecycle* lifetime=
     if (!lifetime || !token) return view;
     Evidence e;
     e.host=view.client;
-    e.scale=xr.RasterizationScale();
+    view.scale=e.scale=xr.RasterizationScale();
+    e.start=view.native.startBox;
+    e.hit=hit;
     auto root=xr.Content();
     auto content=root?root.try_as<FrameworkElement>():FrameworkElement{nullptr};
     if (!island) island=islandWindow(xr);
@@ -245,6 +259,7 @@ inline Surface measure(Grid const& host,HWND island=nullptr,Lifecycle* lifetime=
             view.precise=view.map.has_value();
         }
     }
+    view.anchors=std::move(e.anchors);
     return view;
 }
 }

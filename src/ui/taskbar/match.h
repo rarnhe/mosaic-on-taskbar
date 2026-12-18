@@ -13,11 +13,21 @@ struct Bar {
 struct Anchor {
     layout::Box screen,local;
 };
+struct NativeStart {
+    Bar bar;
+    layout::Box screen;
+};
+struct PointerHit {
+    uintptr_t window=0;
+    double screenX=0,screenY=0,localX=0,localY=0;
+};
 struct Evidence {
     uintptr_t window=0;
     std::vector<Anchor> anchors;
     layout::Box host{},island{};
     double scale=1;
+    std::optional<layout::Box> start;
+    PointerHit hit;
 };
 struct Match {
     std::optional<Bar> bar;
@@ -36,6 +46,45 @@ inline bool sizeMatches(layout::Box screen,layout::Box local,double scale,double
     return layout::validSize(local.width,local.height) &&
         std::abs(screen.width-local.width*scale)<=tolerance &&
         std::abs(screen.height-local.height*scale)<=tolerance;
+}
+inline bool sameRect(layout::Box a,layout::Box b,double tolerance) {
+    return std::abs(a.x-b.x)<=tolerance && std::abs(a.y-b.y)<=tolerance &&
+        sizeMatches(a,b,1,tolerance);
+}
+// UI Automation starts at each HWND. Compare against the local XAML layout
+// in pixels. A missing measurement on a competing bar cannot break a tie.
+inline Match nativeStartMatch(std::vector<Bar> const& bars,Evidence const& e,
+                              std::vector<NativeStart> const& starts) {
+    if (!e.start || starts.empty()) return {};
+    const Bar* only=nullptr;
+    for (auto const& b:bars) {
+        if (!sizeMatches(b.client,e.host,e.scale,1)) continue;
+        auto it=std::find_if(starts.begin(),starts.end(),[&](auto const& item){
+            return sameBar(b,item.bar) && sameRect(b.client,item.bar.client,0);
+        });
+        if (it==starts.end() || !centerInside(it->screen,b.client)) return {};
+        auto expected=*e.start;
+        expected={b.client.x+expected.x*e.scale,b.client.y+expected.y*e.scale,
+                  expected.width*e.scale,expected.height*e.scale};
+        if (!sameRect(it->screen,expected,2)) continue;
+        if (only) return {};
+        only=&b;
+    }
+    if (only) return {*only,L"native-start"};
+    return {};
+}
+inline Match pointerMatch(std::vector<Bar> const& bars,Evidence const& e) {
+    auto const& h=e.hit;
+    if (!h.window || h.localX<0 || h.localY<0 ||
+        h.localX>=e.host.width || h.localY>=e.host.height) return {};
+    for (auto const& b:bars) {
+        auto c=b.client;
+        if (b.window==h.window && sizeMatches(c,e.host,e.scale,1) &&
+            h.screenX>=c.x && h.screenX<c.x+c.width && h.screenY>=c.y && h.screenY<c.y+c.height &&
+            std::abs(c.x+h.localX*e.scale-h.screenX)<=3 &&
+            std::abs(c.y+h.localY*e.scale-h.screenY)<=3) return {b,L"pointer-hwnd"};
+    }
+    return {};
 }
 inline Match identify(std::vector<Bar> const& bars,Evidence const& e,
                       std::optional<Bar> const& previous={}) {

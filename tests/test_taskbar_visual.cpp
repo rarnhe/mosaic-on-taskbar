@@ -125,12 +125,39 @@ int testIslandLinks() {
     for (unsigned i:{1u,0u,2u}) {
         auto& f=*fixtures[i];
         leases[i]=std::make_shared<int>();
-        const auto child=links.find(f.start);
+        IslandTrace trace;
+        const auto child=links.find(f.start,&trace);
+        if (trace.matched!=1 || trace.hr!=S_OK) return 376;
         if (!child || taskbarAncestor(child)!=f.window) return 371;
         auto view=measure(f.root,links.find(f.root),&lifetime,leases[i]);
         if (!view.identity.bar || view.identity.bar->window!=bars[i].window ||
             view.identity.bar->index!=i || std::wstring_view(view.source)!=L"island-hwnd") return 372;
     }
+    // Exercise the same XAML layout path without supplying an Island source.
+    // Keep the actual XAML geometry, substituting only the native observations.
+    Lifecycle reverse;
+    auto scale=b.root.XamlRoot().RasterizationScale();
+    auto local=watcher::bounds(b.start,b.root);
+    for (auto& bar:bars) {
+        bar.client.x=(double(bar.index)-2)*320*scale;
+        bar.client.width=320*scale;
+        bar.client.height=48*scale;
+    }
+    reverse.refresh(bars);
+    std::vector<NativeStart> samples;
+    for (auto const& bar:bars) {
+        auto const& c=bar.client;
+        const double x=bar.index==1?local.x:20;
+        samples.push_back({bar,{c.x+x*scale,c.y+local.y*scale,local.width*scale,local.height*scale}});
+    }
+    reverse.publishStarts(samples);
+    auto middle=measure(b.root,nullptr,&reverse,leases[1]);
+    if (!middle.identity.bar || middle.identity.bar->window!=bars[1].window ||
+        std::wstring_view(middle.source)!=L"native-start") return 374;
+    auto right=measure(c.root,nullptr,&reverse,leases[2],false,
+        {bars[2].window,100*scale,1032+20*scale,100,20});
+    if (!right.identity.bar || right.identity.bar->window!=bars[2].window ||
+        std::wstring_view(right.source)!=L"pointer-hwnd") return 375;
     Grid replacement;
     b.island.Content(replacement);
     if (taskbarAncestor(links.find(replacement))!=b.window) return 373;

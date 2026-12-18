@@ -90,7 +90,11 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 
 在所属 UI 线程上按 `DesktopWindowXamlSource.Content.XamlRoot` 和 RootGrid 的 XamlRoot 建立关联。通过 `IDesktopWindowXamlSourceNative::get_WindowHandle` 获取 Island 窗口，再通过 `GetAncestor(GA_ROOT)` 核对本进程的任务栏 HWND。直接关联成功时日志显示 `match=island-hwnd`，`island` 为子窗口句柄。若已知顶层 HWND 尚未进入快照，等待下一次枚举。
 
-默认关闭排除法。没有直接句柄时仍可使用物理中心、有效缓存、线程类别和尺寸。若存在歧义，可在命令开头加入 `--allow-elimination`，允许将唯一尚未绑定且尺寸匹配的窗口用于本次请求。开关不占区域，下一次普通命令自动停用并清除排除法绑定。日志中 `elimination=1` 表示允许排除法，`source=unique-remaining` 表示实际使用了排除法。
+没有直接句柄时，后台线程从本进程各任务栏 HWND 查询 UI Automation 的 StartButton 屏幕矩形，按缩放比例与 XAML 内的 Start 边界比较。同尺寸候选必须都有有效观测且仅一处匹配，日志显示 `source=native-start`。查询分批执行，启动时采样，未定位的宿主每次请求最多重试四次。匹配失败仍可使用物理中心、缓存、线程类别和尺寸。
+
+若两个任务栏布局完全相同，可将鼠标在各自的任务栏上缓慢移动。程序仅在 RootGrid 收到鼠标事件时核对命中的窗口、物理坐标和本地坐标，成功后记录 `source=pointer-hwnd`，不点击、不移动鼠标、不记录鼠标轨迹。原生 Island 句柄优先于以上两种方式。日志中的 `Taskbar native` 记录原生窗口层次及 Start 矩形，`Taskbar association` 记录已检查的 Source 数量、根匹配、句柄查询结果和控件坐标。`nativeHr=0x00000001` 在没有匹配根时表示尚未调用句柄接口。
+
+默认关闭排除法。若存在歧义，可在命令开头加入 `--allow-elimination`，允许将唯一尚未绑定且尺寸匹配的窗口用于本次请求。开关不占区域，下一次普通命令自动停用并清除排除法绑定。日志中 `elimination=1` 表示允许排除法，`source=unique-remaining` 表示实际使用了排除法。
 
 ```cmd
 MosaicTaskbar.exe --allow-elimination "a·g" "z" "v" "h" "dd" "hh"

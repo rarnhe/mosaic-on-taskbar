@@ -32,11 +32,22 @@ public:
             try { if (auto watch=weak.lock()) { watch->suspended=false; watch->start(); } }
             catch (...) { LogException(L"Taskbar anchor load"); }
         });
+        if (target.try_as<Grid>() && !taskbar::trayFrame(get_class_name(target),target.Name())) {
+            auto handler=Input::PointerEventHandler([weak](auto const&,Input::PointerRoutedEventArgs const& args) {
+                try {
+                    if (auto watch=weak.lock()) watch->observePointer(args);
+                } catch (...) {} // optional read-only observation
+            });
+            movedToken=target.PointerMoved(handler);
+            enteredToken=target.PointerEntered(handler);
+        }
         start();
     }
     void close() {
         suspended=true;
         if (auto target=anchor.get()) {
+            if (movedToken.value) {target.PointerMoved(movedToken);movedToken={};}
+            if (enteredToken.value) {target.PointerEntered(enteredToken);enteredToken={};}
             if (layoutToken.value) { target.LayoutUpdated(layoutToken); layoutToken={}; }
             if (loadToken.value) { target.Loaded(loadToken); loadToken={}; }
             if (unloadToken.value) { target.Unloaded(unloadToken); unloadToken={}; }
@@ -57,6 +68,18 @@ private:
         auto owner=runtime.lock();
         return owner && !owner->stopping();
     }
+    event_token movedToken{},enteredToken{};
+    taskbar::PointerHit hit{};
+    void observePointer(Input::PointerRoutedEventArgs const& args) {
+        if (suspended || hit.window || !active()) return;
+        auto target=anchor.get();
+        if (!target || args.Pointer().PointerDeviceType()!=Windows::Devices::Input::PointerDeviceType::Mouse) return;
+        auto pos=args.GetCurrentPoint(target).Position();
+        POINT pt{};
+        if (!GetPhysicalCursorPos(&pt)) return;
+        auto window=taskbar::taskbarAncestor(WindowFromPhysicalPoint(pt));
+        if (window) hit={reinterpret_cast<uintptr_t>(window),double(pt.x),double(pt.y),pos.X,pos.Y};
+    }
     DispatcherTimer timer;
     event_token tickToken{}, layoutToken{}, unloadToken{}, loadToken{};
     taskbar::HostLayout state;
@@ -65,10 +88,14 @@ private:
     Clock::time_point retryAfter{};
     bool running=false,suspended=false,changing=false;
     std::wstring lastStatus;
+    unsigned probes=0;
+    uint64_t lastRequest=0;
+    Clock::time_point nextProbe{};
+    bool reported=false;
     void pause() { timer.Stop(); running=false; }
     void resetLayout() {
         pause();lease.reset();state.clear();taskbar::trays.update(this,{});
-        retryAfter={};lastStatus.clear();
+        retryAfter={};lastStatus.clear();hit={};reported=false;probes=0;
     }
     void layoutChanged() { if (!changing && !suspended) start(); }
     void tick() {
@@ -86,8 +113,29 @@ private:
         auto host=element.try_as<Grid>();
         if (!lease) lease=std::make_shared<int>();
         auto frame=owner->frame();
-        const auto island=islands->find(host);
-        const auto view=taskbar::measure(host,island,&owner->taskbars,lease,frame->allowElimination);
+        taskbar::IslandTrace trace;
+        const auto island=islands->find(host,&trace);
+        const auto view=taskbar::measure(host,island,&owner->taskbars,lease,frame->allowElimination,std::exchange(hit,taskbar::PointerHit{}));
+        if (lastRequest!=frame->request) {
+            lastRequest=frame->request;reported=false;probes=0;
+        }
+        if (!reported && view.barCount) {
+            reported=true;
+            std::wostringstream info;
+            info<<L"Taskbar association sources="<<trace.live<<L" withContent="<<trace.withContent
+                <<L" matchingRoot="<<trace.matched<<L" nativeHr="<<diagnostics::hr(trace.hr)
+                <<L" width="<<view.client.width<<L" scale="<<view.scale;
+            auto box=[&](auto r){info<<L"("<<r.x<<L","<<r.y<<L","<<r.width<<L","<<r.height<<L")";};
+            if (view.native.startBox) {info<<L" localStart=";box(*view.native.startBox);}
+            for (auto const& a:view.anchors) {
+                info<<L" peer=";box(a.screen);info<<L" local=";box(a.local);
+            }
+            Log(info.str());
+        }
+        if (!view.identity.bar && !island && view.barCount>1 && probes<4 && now>=nextProbe) {
+            RequestNativeProbe(owner);
+            nextProbe=now+std::chrono::seconds(2u<<probes++);
+        }
         if (!view.identity.bar) {
             if (state.binding) state.clear();
             auto status=L"Taskbar waiting for physical taskbar identity match="+

@@ -10,6 +10,52 @@
 int main(int argc, char** argv) {
     using namespace layout;
     const std::string_view scenario=argc==2?argv[1]:"";
+    if (scenario=="native-association") {
+        using namespace taskbar;
+        Bar a{1,10,{-3000,1872,1080,48},false,false,0,42};
+        Bar b{2,20,{-1920,1032,1920,48},false,false,1,42};
+        Bar c{3,30,{0,1032,1920,48},true,false,2,42};
+        Lifecycle life;
+        life.refresh({c,a,b});
+        auto left=std::make_shared<int>(),right=std::make_shared<int>();
+        Evidence e;
+        e.host={0,0,1920,48};
+        e.start=Box{840,0,48,48};
+        e.anchors.resize(7,{{840,0,48,48},{840,0,48,48}});
+        // Reproduce island=0, centers=0/7, equal sizes, same dispatcher.
+        if (life.bind(left,e,42).identity.bar) return 194;
+        NativeStart sb{b,{-1080,1032,48,48}},sc{c,{784,1032,48,48}};
+        life.publishStarts({sb});
+        if (life.bind(left,e,42).identity.bar) return 195;
+        life.publishStarts({sb,{c,{840,1032,48,48}}});
+        if (life.bind(left,e,42).identity.bar) return 196;
+        life.publishStarts({sc,sb});
+        auto B=life.bind(left,e,42);
+        if (!B.identity.bar || B.identity.bar->window!=2 || firstRegion(B.identity.bar->index,true)!=3 ||
+            std::wstring_view(B.source)!=L"native-start") return 197;
+        e.start->x=784;
+        auto C=life.bind(right,e,42);
+        if (!C.identity.bar || C.identity.bar->window!=3 || firstRegion(C.identity.bar->index,true)!=5) return 198;
+        life.refresh({});
+        life.refresh({b,c});
+        life.publishStarts({});
+        e.scale=1.25;
+        e.host={0,0,1536,38.4};
+        e.hit={2,-1010,1052,728,16};
+        auto hit=life.bind(left,e,42);
+        if (!hit.identity.bar || hit.identity.bar->window!=2 ||
+            std::wstring_view(hit.source)!=L"pointer-hwnd") return 199;
+        e.hit={3,911,1052,10,16};
+        if (life.bind(right,e,42).identity.bar) return 200;
+        e.hit={3,910,1052,728,16};
+        auto other=life.bind(right,e,42);
+        if (!other.identity.bar || other.identity.bar->window!=3) return 201;
+        e.hit={};
+        if (!life.bind(left,e,42).identity.bar) return 202;
+        e.window=2;
+        if (std::wstring_view(life.bind(left,e,42).source)!=L"island-hwnd") return 203;
+        return 0;
+    }
     if (scenario=="hwnd-lifecycle") {
         using namespace taskbar;
         std::vector<Bar> bars{{1,10,{-3000,1872,1080,48},false,false,0,42},

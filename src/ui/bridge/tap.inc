@@ -23,6 +23,9 @@ struct Watcher:implements<Watcher,IVisualTreeServiceCallback,non_agile>{
             std::wstring_view name=e.Name ? e.Name : L"";
             const bool candidate=taskbar::candidate(type,name);
             const bool rootEvent=relation.Parent==0;
+            if (rootEvent || type.ends_with(L"DesktopWindowXamlSource"))
+                Log(L"Taskbar diagnostic root type="+std::wstring(type)+
+                    L" handle="+std::to_wstring(e.Handle)+L" parent="+std::to_wstring(relation.Parent));
             com_ptr<::IInspectable> raw;
             auto hr=diag->GetIInspectableFromHandle(e.Handle,raw.put());
             if (FAILED(hr)) { LogHr(L"GetIInspectableFromHandle",hr); return S_OK; }
@@ -30,13 +33,18 @@ struct Watcher:implements<Watcher,IVisualTreeServiceCallback,non_agile>{
             copy_from_abi(obj,raw.get());
             auto element=obj.try_as<FrameworkElement>();
             Hosting::DesktopWindowXamlSource source{nullptr};
-            if (!element && (rootEvent || type.ends_with(L"DesktopWindowXamlSource"))) {
+            if (!element) {
                 source=obj.try_as<Hosting::DesktopWindowXamlSource>();
                 if (source) {
                     {
                         std::lock_guard lock(sourceMutex);
                         sourceHandles.insert(e.Handle);
                     }
+                    HRESULT nativeHr{};
+                    const auto child=taskbar::islandWindow(source,&nativeHr);
+                    Log(L"Taskbar diagnostic source handle="+std::to_wstring(e.Handle)+
+                        L" island="+std::to_wstring(reinterpret_cast<uintptr_t>(child))+
+                        L" hr="+diagnostics::hr(nativeHr));
                     auto content=source.Content();
                     if (content) element=content.try_as<FrameworkElement>();
                     if (!element) {
@@ -121,6 +129,7 @@ struct Tap:implements<Tap,IObjectWithSite,non_agile>{
                 check_hresult(result);
                 binding->advised=true;
             }
+            RequestNativeProbe(runtime,true);
             LogHr(L"SetSite",S_OK); return S_OK;
         } catch (...) {
             auto result=to_hresult();
