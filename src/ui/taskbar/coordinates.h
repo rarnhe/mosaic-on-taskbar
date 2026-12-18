@@ -74,6 +74,39 @@ inline HWND taskbarAncestor(HWND child) {
     GetWindowThreadProcessId(child,&pid);
     return pid==GetCurrentProcessId()?GetAncestor(child,GA_ROOT):nullptr;
 }
+// Diagnostics can announce a source before it has Content, or after the
+// TaskbarFrame scan has already finished. Resolve by live XamlRoot identity,
+// never by callback order. Weak references stay on the owning UI thread.
+class IslandLinks {
+    using Source=Hosting::DesktopWindowXamlSource;
+    std::vector<winrt::weak_ref<Source>> sources;
+public:
+    void remember(Source const& source) {
+        if (!source) return;
+        std::erase_if(sources,[](auto const& weak){return !weak.get();});
+        for (auto const& weak:sources) if (weak.get()==source) return;
+        sources.push_back(winrt::make_weak(source));
+    }
+    HWND find(UIElement const& target) const {
+        auto root=target?target.XamlRoot():XamlRoot{nullptr};
+        if (!root) return nullptr;
+        // Reading Content may dispatch further diagnostics callbacks.
+        const auto snapshot=sources;
+        for (auto const& weak:snapshot) {
+            try {
+                auto source=weak.get();
+                if (!source) continue;
+                auto content=source.Content();
+                if (!content || content.XamlRoot()!=root) continue;
+                auto child=islandWindow(source);
+                if (taskbarAncestor(child)) return child;
+            } catch (winrt::hresult_error const&) {
+                // Closed or detached while its replacement is being attached.
+            }
+        }
+        return nullptr;
+    }
+};
 // Separate XAML dispatchers share physical rectangles only. Never dereference
 // another dispatcher's XAML object. Drop observations after unload or timeout.
 struct TrayRegistry {
@@ -154,7 +187,7 @@ inline void constrain(Surface& view,std::vector<Mapping> const& compatible) {
     for (auto const& m:compatible) addTray(m,view.native.boxes);
 }
 inline Surface measure(Grid const& host,HWND island=nullptr,Lifecycle* lifetime=nullptr,
-                       std::shared_ptr<int> const& token={}) {
+                       std::shared_ptr<int> const& token={},bool allowElimination=false) {
     Surface view;
     if (!host || !watcher::visible(host) || !layout::validSize(host.ActualWidth(),host.ActualHeight()))
         return view;
@@ -186,20 +219,27 @@ inline Surface measure(Grid const& host,HWND island=nullptr,Lifecycle* lifetime=
             catch (winrt::hresult_error const&) {e.anchors.push_back({*rect,{}});}
         }
     };
-    {
+    auto probeGeometry=[&] {
         probe(host);
         probe(view.native.start);
         for (auto const& item:view.native.probes) probe(item);
         if (e.anchors.empty()) if (auto rect=projectedRect(host)) e.anchors.push_back({*rect,e.host});
         view.anchorCount=static_cast<unsigned>(e.anchors.size());
-    }
-    auto result=lifetime->bind(token,e,GetCurrentThreadId());
+    };
+    if (!e.window) probeGeometry();
+    auto result=lifetime->bind(token,e,GetCurrentThreadId(),allowElimination);
     view.barCount=result.count;
     view.identity=result.identity;
     view.source=result.source;
     if (view.identity.bar) {
         const auto& b=*view.identity.bar;
-        if (auto origin=preciseHost(b,e)) {
+        // Only ask peers for projection when the direct match needs it.
+        auto origin=preciseHost(b,e);
+        if (e.window && !origin) {
+            probeGeometry();
+            origin=preciseHost(b,e);
+        }
+        if (origin) {
             view.map=Mapping{reinterpret_cast<HWND>(b.window),b.client,origin->x,origin->y,e.scale,b.primary,b.index};
             constrain(view,{});
             view.precise=view.map.has_value();

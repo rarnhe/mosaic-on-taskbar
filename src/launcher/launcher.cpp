@@ -84,7 +84,7 @@ int wmain(int argc,wchar_t** argv){
     }
     using namespace taskbar_ipc;
     if (command.action==Action::usage) {
-        std::wcerr << L"Usage: MosaicTaskbar.exe [\"mosaic\" | \"Title\u00b7Message\" | \"\"] ...\nNo arguments clear the display; restart Explorer manually to replace the loaded DLL.\n";
+        std::wcerr << L"Usage: MosaicTaskbar.exe [--allow-elimination] [\"mosaic\" | \"Title\u00b7Message\" | \"\"] ...\nNo arguments clear the display; restart Explorer manually to replace the loaded DLL.\n";
         return 2;
     }
     if (command.action==Action::invalid) {

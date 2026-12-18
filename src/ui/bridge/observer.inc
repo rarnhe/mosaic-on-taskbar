@@ -1,4 +1,4 @@
-void QueueTaskbar(FrameworkElement const& target,std::shared_ptr<bridge::Runtime> const& runtime,HWND island=nullptr) {
+void QueueTaskbar(FrameworkElement const& target,std::shared_ptr<bridge::Runtime> const& runtime) {
     if (runtime->stopping()) return;
     auto& watches=LocalTaskbars()->watches;
     std::erase_if(watches, [](auto const& watch) {
@@ -6,10 +6,10 @@ void QueueTaskbar(FrameworkElement const& target,std::shared_ptr<bridge::Runtime
         watch->close(); return true;
     });
     for (auto const& watch : watches)
-        if (watch->anchor.get()==target) { if (island) watch->island=island; watch->start(); return; }
+        if (watch->anchor.get()==target) { watch->start(); return; }
     Log(L"Taskbar target registered class="+std::wstring(get_class_name(target).c_str())+L" name="+std::wstring(target.Name().c_str()));
     auto watch=std::make_shared<TaskbarWatch>(target,runtime);
-    watch->island=island;
+    watch->islands=LocalTaskbars()->islands;
     watches.push_back(watch);
     try { watch->listen(target); DumpTaskbar(target,L"host registered"); }
     catch (...) { watch->close(); std::erase(watches,watch); throw; }
@@ -30,7 +30,6 @@ void ScanPending(std::shared_ptr<bridge::Runtime> const& runtime) {
         auto root=entry.node.get();
         if (!root) continue;
         const auto attempt=entry.retry.attempts+1;
-        const auto island=entry.island;
         // Advance before calling into XAML, including exception paths.
         entry.retry.scanned(now,false);
         try {
@@ -43,7 +42,7 @@ void ScanPending(std::shared_ptr<bridge::Runtime> const& runtime) {
             for (auto const& tray:result.trays) QueueTaskbar(tray,runtime);
             // A tray may be realized before the task list on the same root.
             if (result.host) {
-                QueueTaskbar(result.host,runtime,island);
+                QueueTaskbar(result.host,runtime);
                 // QueueTaskbar may re-enter visual callbacks. Find the entry again.
                 for (auto& r:state.roots) if (r.node.get()==root) { r.retry.scanned(now,true); break; }
             }
@@ -57,12 +56,11 @@ void ScanPending(std::shared_ptr<bridge::Runtime> const& runtime) {
         Log(L"Taskbar discovery scan budget complete; awaiting new tree notifications");
     }
 }
-void QueueRoot(DependencyObject const& root,std::shared_ptr<bridge::Runtime> const& runtime,bool rearm,HWND island=nullptr) {
+void QueueRoot(DependencyObject const& root,std::shared_ptr<bridge::Runtime> const& runtime,bool rearm) {
     if (!root) return;
     auto& state=*LocalTaskbars();
     std::erase_if(state.roots,[](auto const& r){return !r.node.get();});
     for (auto& r:state.roots) if (r.node.get()==root) {
-        if (island) r.island=island;
         if (rearm && r.retry.attempts) {
             r.retry.reset(); state.discoveryTimer.Start();
         }
@@ -73,7 +71,7 @@ void QueueRoot(DependencyObject const& root,std::shared_ptr<bridge::Runtime> con
         // Keep discovery bounded even when Explorer creates many other islands.
         state.roots.erase(state.roots.begin());
     }
-    state.roots.push_back({make_weak(root),{},island});
+    state.roots.push_back({make_weak(root),{}});
     if (rearm) state.rootCursor=state.roots.size()-1;
     if (!state.discoveryTimer) {
         state.discoveryTimer=DispatcherTimer{};
@@ -86,10 +84,11 @@ void QueueRoot(DependencyObject const& root,std::shared_ptr<bridge::Runtime> con
     state.discoveryTimer.Start();
 }
 void ObserveElement(FrameworkElement const& element,bool candidate,bool rootEvent,
-                    std::shared_ptr<bridge::Runtime> const& runtime,HWND island) {
+                    std::shared_ptr<bridge::Runtime> const& runtime,Hosting::DesktopWindowXamlSource const& source) {
     if (runtime->stopping()) return;
     auto dispatcher=element.Dispatcher();
     if (!runtime->trackUi(reinterpret_cast<uintptr_t>(get_abi(dispatcher)),LocalTaskbars(),[dispatcher] { return ClearDispatcher(dispatcher); })) return;
+    LocalTaskbars()->islands->remember(source);
     const auto type=get_class_name(element);
     const auto name=element.Name();
     const bool named=candidate || taskbar::candidate(type,name);
@@ -103,6 +102,6 @@ void ObserveElement(FrameworkElement const& element,bool candidate,bool rootEven
     // nearest Grid during a button's Add notification.
     auto xr=element.XamlRoot();
     auto content=xr?xr.Content():UIElement{nullptr};
-    if (content) QueueRoot(content,runtime,named || rootEvent,island);
-    if (!content || named) QueueRoot(watcher::rootOf(element),runtime,named || rootEvent,island);
+    if (content) QueueRoot(content,runtime,named || rootEvent);
+    if (!content || named) QueueRoot(watcher::rootOf(element),runtime,named || rootEvent);
 }

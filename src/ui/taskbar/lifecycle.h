@@ -28,6 +28,19 @@ class Lifecycle {
         s.strength=0;
         s.source=L"none";
     }
+    // Optional legacy heuristic. Never run after a conflicting direct observation.
+    Match remainingCandidate(std::vector<Bar> const& bars,Evidence const& e) const {
+        const Bar* only=nullptr;
+        for (auto const& b:bars) {
+            if (!windows.at(b.window).observer.expired()) continue;
+            if (!sizeMatches(b.client,e.host,e.scale,1) &&
+                !sizeMatches(b.client,e.island,e.scale,2)) continue;
+            if (only) return {};
+            only=&b;
+        }
+        if (only) return {*only,L"unique-remaining"};
+        return {};
+    }
 public:
     // Called by the native receiver even when no XAML targets are loaded.
     void refresh(std::vector<Bar> const& snapshot) {
@@ -43,12 +56,14 @@ public:
             s.bar=b;
         }
     }
-    Assignment bind(std::shared_ptr<int> const& token,Evidence const& e,unsigned thread) {
+    Assignment bind(std::shared_ptr<int> const& token,Evidence const& e,unsigned thread,
+                    bool allowElimination=false) {
         std::lock_guard lock(mutex);
         std::vector<Bar> bars;
         TaskbarState* current=nullptr;
         for (auto& [id,s]:windows) {
             if (!s.bar.active) continue;
+            if (!allowElimination && std::wstring_view(s.source)==L"unique-remaining") detach(s);
             auto b=s.bar;
             b.sameThread=thread && b.thread==thread;
             bars.push_back(b);
@@ -57,24 +72,18 @@ public:
         Assignment out;
         out.count=static_cast<unsigned>(bars.size());
         auto& match=out.identity;
+        // Never let a stale snapshot redirect a known Island to another bar.
+        if (e.window && std::none_of(bars.begin(),bars.end(),[&](auto const& b){return b.window==e.window;})) {
+            if (current) detach(*current);
+            match.method=L"waiting-for-island-hwnd";
+            return out;
+        }
         match=identify(bars,e,current?std::optional<Bar>{current->bar}:std::nullopt);
         // A single taskbar can host a clipped Grid with no size match.
         if (!match.bar && bars.size()==1 && !match.votes && !e.window)
             match={bars.front(),L"single-window"};
-        // A positive HWND or physical vote must never be redirected to a
-        // different window simply because another observer already owns it.
-        if (!match.bar && !match.votes && !e.window) {
-            const Bar* only=nullptr;
-            unsigned candidates=0;
-            for (auto const& b:bars) {
-                if (!windows.at(b.window).observer.expired()) continue;
-                if (!sizeMatches(b.client,e.host,e.scale,1) &&
-                    !sizeMatches(b.client,e.island,e.scale,2)) continue;
-                ++candidates;
-                only=&b;
-            }
-            if (candidates==1) match={*only,L"unique-remaining"};
-        }
+        if (allowElimination && !match.bar && !match.votes && !e.window)
+            match=remainingCandidate(bars,e);
         if (!match.bar) return out;
         auto& target=windows.at(match.bar->window);
         const std::wstring_view method=match.method;

@@ -88,7 +88,13 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 
 接收线程每 200 ms 枚举本进程的 `Shell_TrayWnd` 与 `Shell_SecondaryTrayWnd`。每个 HWND 保留一份原生状态，按可见任务栏所属屏幕排序。窗口消失时移除状态。XAML RootGrid 负责观察本地控件和可用空间，卸载时释放关联和本地 Composition 资源，保留仍存在的窗口及其编号。不同 UI 线程只共享原生信息和关联标识。
 
-优先核对 XAML Island 顶层 HWND，再检查控件物理中心、有效缓存、线程类别和尺寸。若同尺寸候选只有一个尚未绑定，可通过 `unique-remaining` 关联。等待中的宿主在下一次布局检查时重试。若仍有多个候选，不按发现顺序猜测。精确的布局投影另行校验。
+在所属 UI 线程上按 `DesktopWindowXamlSource.Content.XamlRoot` 和 RootGrid 的 XamlRoot 建立关联。通过 `IDesktopWindowXamlSourceNative::get_WindowHandle` 获取 Island 窗口，再通过 `GetAncestor(GA_ROOT)` 核对本进程的任务栏 HWND。直接关联成功时日志显示 `match=island-hwnd`，`island` 为子窗口句柄。若已知顶层 HWND 尚未进入快照，等待下一次枚举。
+
+默认关闭排除法。没有直接句柄时仍可使用物理中心、有效缓存、线程类别和尺寸。若存在歧义，可在命令开头加入 `--allow-elimination`，允许将唯一尚未绑定且尺寸匹配的窗口用于本次请求。开关不占区域，下一次普通命令自动停用并清除排除法绑定。日志中 `elimination=1` 表示允许排除法，`source=unique-remaining` 表示实际使用了排除法。
+
+```cmd
+MosaicTaskbar.exe --allow-elimination "a·g" "z" "v" "h" "dd" "hh"
+```
 
 `Taskbar.log` 中的 `match` 记录匹配路径，`source` 保留绑定依据，`hwnd` 记录窗口，`centers` 显示胜出点数和探测点数，`precise` 标明是否获得精确投影。三屏左副屏 1080×1920、中央副屏及右主屏各 1920×1080，左边界为 -3000、-1920、0 时，运行 `MosaicTaskbar.exe "a·g" "z" "v" "h" "dd" "hh"`，居中布局应分别看到 1–2、3–4、5–6 号区。CI 的此项测试使用真实 XAML 宿主和模拟屏幕坐标。
 

@@ -164,8 +164,14 @@ int testText() {
             runtime->display()!=Display{Mode::mosaic,L"😄",L""} || runtime->frame()->slots.size()!=size_t(count)) return 59;
     }
     const wchar_t* args[]={L"今日·天气",L"",L"晴朗"};
+    const wchar_t* optArgs[]={L"--allow-elimination",args[0],args[1],args[2]};
+    auto opt=launcher_cli::parse(4,optArgs);
     auto batch=launcher_cli::parse(3,args);
-    if (launcher_cli::send(pid,batch)!=SendResult::accepted || runtime->frame()->slots!=batch.slots) return 86;
+    if (!opt.allowElimination || opt.slots!=batch.slots ||
+        launcher_cli::send(pid,opt)!=SendResult::accepted ||
+        !runtime->frame()->allowElimination || runtime->frame()->slots!=batch.slots) return 87;
+    if (launcher_cli::send(pid,batch)!=SendResult::accepted || runtime->frame()->slots!=batch.slots ||
+        runtime->frame()->allowElimination) return 86;
     Display upper{Mode::normal,L"标题",L""}, lower{Mode::normal,L"",L"消息"};
     if (sendDisplay(pid,upper)!=SendResult::accepted || runtime->display()!=upper ||
         sendDisplay(pid,lower)!=SendResult::accepted || runtime->display()!=lower ||
@@ -209,6 +215,9 @@ int testArguments() {
         return parse(static_cast<int>(args.size()),args.begin());
     };
     if (parseList({}).action!=Action::startup || parseList({L"--self-test"}).action!=Action::selfTest) return 40;
+    if (parseList({L"--allow-elimination"}).action!=Action::usage ||
+        parseList({L"--allow-elimination",L"--allow-elimination",L"x"}).action!=Action::usage ||
+        parseList({L"--allow-elimination",L"--region",L"2"}).action!=Action::usage) return 88;
     if (parseList({L"--monitor",L"2",L"text"}).action!=Action::usage ||
         parseList({L"--monitor",L"1"}).action!=Action::usage ||
         parseList({L"--monitor",L"0",L"text"}).action!=Action::usage) return 57;

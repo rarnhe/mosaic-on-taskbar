@@ -160,6 +160,5 @@ struct Retry {
 struct Root {
     winrt::weak_ref<DependencyObject> node;
     Retry retry;
-    HWND island=nullptr;
 };
 }

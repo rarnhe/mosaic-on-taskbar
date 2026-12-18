@@ -9,6 +9,9 @@ namespace taskbar_ipc {
 // MTS1: LE count followed by length-prefixed MTB2 packets. Clear is
 // positional here. Publish the entire snapshot only after validating it.
 inline constexpr ULONG_PTR slotsMessage=0x3153544d;
+// Same payload with an explicit per-request compatibility opt-in.
+// Old endpoints reject this tag instead of silently discarding the switch.
+inline constexpr ULONG_PTR eliminationSlotsMessage=0x3253544d;
 inline constexpr size_t maxSlots=32768,maxBatchBytes=1024*1024;
 inline std::vector<uint8_t> encodeSlots(std::vector<Display> const& slots) {
     if (slots.empty() || slots.size()>maxSlots) return {};
@@ -46,6 +49,7 @@ struct Frame {
     std::vector<Display> slots;
     std::chrono::steady_clock::time_point epoch{};
     uint64_t request=0;
+    bool allowElimination=false;
     Display const& at(size_t number) const {
         static const Display empty{};
         return number && number<=slots.size()?slots[number-1]:empty;
@@ -64,7 +68,8 @@ public:
     bool receive(COPYDATASTRUCT const* data) {
         if (!data || !data->lpData) return false;
         auto next=std::make_shared<Frame>();
-        if (data->dwData==slotsMessage) {
+        if (data->dwData==slotsMessage || data->dwData==eliminationSlotsMessage) {
+            next->allowElimination=data->dwData==eliminationSlotsMessage;
             auto items=decodeSlots({static_cast<const uint8_t*>(data->lpData),data->cbData});
             if (!items) return false;
             next->slots=std::move(*items);
@@ -127,10 +132,10 @@ inline SendResult sendPayload(DWORD ownerPid,COPYDATASTRUCT& data) {
     }
     return SendResult::absent;
 }
-inline SendResult sendSlots(DWORD ownerPid,std::vector<Display> const& slots) {
+inline SendResult sendSlots(DWORD ownerPid,std::vector<Display> const& slots,bool allowElimination=false) {
     auto payload=encodeSlots(slots);
     if (payload.empty()) return SendResult::rejected;
-    COPYDATASTRUCT data{slotsMessage,static_cast<DWORD>(payload.size()),payload.data()};
+    COPYDATASTRUCT data{allowElimination?eliminationSlotsMessage:slotsMessage,static_cast<DWORD>(payload.size()),payload.data()};
     return sendPayload(ownerPid,data);
 }
 inline SendResult sendPacket(DWORD ownerPid,Display const& value) {

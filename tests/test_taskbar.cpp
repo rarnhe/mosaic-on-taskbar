@@ -26,7 +26,7 @@ int main(int argc, char** argv) {
                 evidence[i].host={0,0,bars[i].client.width,48};
                 evidence[i].anchors.resize(i?7:3,{{0,0,20,20},{}});
             }
-            auto observe=[&](unsigned i){return lifetime.bind(hosts[i],evidence[i],42);};
+            auto observe=[&](unsigned i){return lifetime.bind(hosts[i],evidence[i],42,true);};
             // Neither horizontal host has any unique evidence yet.
             if (observe(1).identity.bar || observe(2).identity.bar) return 180;
             evidence[2].window=3;
@@ -39,8 +39,19 @@ int main(int argc, char** argv) {
                     firstRegion(a.identity.bar->index,false)!=1+i) return 181;
                 if (i==1 && std::wstring_view(a.source)!=L"unique-remaining") return 182;
             }
+            // Normal requests must drop an earlier opt-in lease, even with
+            // just one free window. A native link always beats elimination.
+            if (lifetime.bind(hosts[1],evidence[1],42).identity.bar) return 189;
+            if (!observe(1).identity.bar) return 190;
+            evidence[1].window=2;
+            auto direct=lifetime.bind(hosts[1],evidence[1],42,true);
+            if (!direct.identity.bar || std::wstring_view(direct.source)!=L"island-hwnd") return 191;
+            evidence[1].window=99;
+            if (observe(1).identity.bar) return 192;
+            evidence[1].window=0;
+            if (!observe(1).identity.bar) return 193;
             // Duplicate observer, template replacement, native removal and reordering.
-            if (lifetime.bind(std::make_shared<int>(),evidence[1],42).identity.bar) return 183;
+            if (lifetime.bind(std::make_shared<int>(),evidence[1],42,true).identity.bar) return 183;
             hosts[1]=std::make_shared<int>();
             auto rebound=observe(1);
             if (!rebound.identity.bar || rebound.identity.bar->window!=2) return 184;

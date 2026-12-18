@@ -1,12 +1,24 @@
 struct Watcher:implements<Watcher,IVisualTreeServiceCallback,non_agile>{
     com_ptr<IXamlDiagnostics> diag;
     std::weak_ptr<bridge::Runtime> owner;
+    // A later Add may be the first child of a previously empty source.
+    std::mutex sourceMutex;
+    std::set<decltype(VisualElement::Handle)> sourceHandles;
     Watcher(com_ptr<IXamlDiagnostics> d,std::shared_ptr<bridge::Runtime> const& runtime)
         :diag(std::move(d)),owner(runtime){}
     HRESULT STDMETHODCALLTYPE OnVisualTreeChange(ParentChildRelation relation,VisualElement e,VisualMutationType mutation) noexcept override{
         auto runtime=owner.lock();
-        if (!runtime || runtime->stopping() || mutation!=Add) return S_OK;
+        if (!runtime || runtime->stopping()) return S_OK;
         try {
+            bool sourceParent=false;
+            {
+                std::lock_guard lock(sourceMutex);
+                if (mutation!=Add) {
+                    sourceHandles.erase(e.Handle);
+                    return S_OK;
+                }
+                sourceParent=sourceHandles.contains(relation.Parent);
+            }
             std::wstring_view type=e.Type ? e.Type : L"";
             std::wstring_view name=e.Name ? e.Name : L"";
             const bool candidate=taskbar::candidate(type,name);
@@ -17,35 +29,40 @@ struct Watcher:implements<Watcher,IVisualTreeServiceCallback,non_agile>{
             Windows::Foundation::IInspectable obj{nullptr};
             copy_from_abi(obj,raw.get());
             auto element=obj.try_as<FrameworkElement>();
-            HWND island=nullptr;
-            // Island roots are not FrameworkElements. Keep only the native
-            // handle and enqueue the content on its own dispatcher.
+            Hosting::DesktopWindowXamlSource source{nullptr};
             if (!element && (rootEvent || type.ends_with(L"DesktopWindowXamlSource"))) {
-                if (auto source=obj.try_as<Hosting::DesktopWindowXamlSource>()) {
-                    island=taskbar::islandWindow(source);
-                    element=source.Content().try_as<FrameworkElement>();
+                source=obj.try_as<Hosting::DesktopWindowXamlSource>();
+                if (source) {
+                    {
+                        std::lock_guard lock(sourceMutex);
+                        sourceHandles.insert(e.Handle);
+                    }
+                    auto content=source.Content();
+                    if (content) element=content.try_as<FrameworkElement>();
+                    if (!element) {
+                        LocalTaskbars()->islands->remember(source);
+                        return S_OK;
+                    }
                 }
             }
             if (!element) return S_OK;
-            // The source can be announced before it has Content. A later
-            // frame Add may carry its native source as the diagnostic parent.
-            if (!island && relation.Parent && taskbar::frame(type,name)) {
+            if (!source && relation.Parent && (sourceParent || taskbar::frame(type,name))) {
                 com_ptr<::IInspectable> parent;
                 if (SUCCEEDED(diag->GetIInspectableFromHandle(relation.Parent,parent.put())) && parent) {
                     Windows::Foundation::IInspectable candidateSource{nullptr};
                     copy_from_abi(candidateSource,parent.get());
-                    island=taskbar::islandWindow(candidateSource);
+                    source=candidateSource.try_as<Hosting::DesktopWindowXamlSource>();
                 }
             }
             auto dispatcher=element.Dispatcher();
             if (dispatcher.HasThreadAccess()) {
-                ObserveElement(element,candidate,rootEvent,runtime,island);
+                ObserveElement(element,candidate,rootEvent,runtime,source);
             } else {
                 dispatcher.RunAsync(Windows::UI::Core::CoreDispatcherPriority::Normal,
-                    [weak=make_weak(element),owner=owner,candidate,rootEvent,island] {
+                    [weak=make_weak(element),owner=owner,candidate,rootEvent,source=source?make_weak(source):weak_ref<Hosting::DesktopWindowXamlSource>{}] {
                         try {
                             if (auto active=owner.lock(); active && !active->stopping())
-                                if (auto target=weak.get()) ObserveElement(target,candidate,rootEvent,active,island);
+                                if (auto target=weak.get()) ObserveElement(target,candidate,rootEvent,active,source.get());
                         } catch (...) { LogException(L"Observe dispatched layout"); }
                     });
             }

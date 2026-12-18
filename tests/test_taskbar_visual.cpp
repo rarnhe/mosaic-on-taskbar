@@ -99,6 +99,43 @@ int testCompositionTrack() {
     b.clear();
     return Preview::GetElementChildVisual(right.root) || right.root.Children().Size()!=1?268:0;
 }
+int testIslandLinks() {
+    using namespace taskbar;
+    Fixture a(false),b(false),c(false);
+    IslandLinks links;
+    // Source can precede Content. A frame-only traversal may never see it.
+    b.island.Content(nullptr);
+    links.remember(c.island);
+    links.remember(b.island);
+    links.remember(a.island);
+    links.remember(b.island);
+    b.island.Content(b.root);
+    Lifecycle lifetime;
+    std::vector<Bar> bars;
+    Fixture* fixtures[]={&a,&b,&c};
+    for (unsigned i=0;i<3;++i) {
+        auto& f=*fixtures[i];
+        f.root.Children().Append(f.start);
+        f.layoutAt(320);
+        bars.push_back({reinterpret_cast<uintptr_t>(f.window),10+i,
+            {double(i)*320-640,1032,320,48},i==2,true,i});
+    }
+    lifetime.refresh(bars);
+    std::array<std::shared_ptr<int>,3> leases;
+    for (unsigned i:{1u,0u,2u}) {
+        auto& f=*fixtures[i];
+        leases[i]=std::make_shared<int>();
+        const auto child=links.find(f.start);
+        if (!child || taskbarAncestor(child)!=f.window) return 371;
+        auto view=measure(f.root,links.find(f.root),&lifetime,leases[i]);
+        if (!view.identity.bar || view.identity.bar->window!=bars[i].window ||
+            view.identity.bar->index!=i || std::wstring_view(view.source)!=L"island-hwnd") return 372;
+    }
+    Grid replacement;
+    b.island.Content(replacement);
+    if (taskbarAncestor(links.find(replacement))!=b.window) return 373;
+    return 0;
+}
 int testThreeDisplays() {
     using namespace taskbar;
     std::vector<Bar> bars{{3,30,{0,1032,1920,48},true,true},
@@ -128,7 +165,7 @@ int testThreeDisplays() {
             Evidence e;e.host={0,0,b.client.width,b.client.height};
             if (!i && b.primary) e.window=b.window;
             e.anchors.resize(b.window==1?3:7,{{0,0,20,20},{}});
-            view.identity=lifetime.bind(leases[b.window],e,0).identity;
+            view.identity=lifetime.bind(leases[b.window],e,0,true).identity;
             if (!i && b.window==2 && std::wstring_view(view.identity.method)!=L"unique-remaining") return 370;
             shown=state.render(f.root,view,frameData,true);
         }
@@ -661,6 +698,7 @@ int main(int argc,char** argv) {
         const int result=scenario=="mosaic-emoji"?testMosaicEmoji():
                          scenario=="composition-emoji"?testCompositionEmoji():
                          scenario=="composition-track"?testCompositionTrack():
+                         scenario=="island-links"?testIslandLinks():
                          scenario=="three-displays"?testThreeDisplays():
                          scenario=="composition-mixed-track"?testCompositionMixedTrack():
                          scenario=="composition-normal"?testCompositionNormal():

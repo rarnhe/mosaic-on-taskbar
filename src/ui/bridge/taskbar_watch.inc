@@ -3,7 +3,7 @@ public:
     TaskbarWatch(FrameworkElement const& target,std::shared_ptr<bridge::Runtime> const& owner)
         : anchor(make_weak(target)), runtime(owner) {}
     weak_ref<FrameworkElement> anchor;
-    HWND island=nullptr;
+    std::shared_ptr<taskbar::IslandLinks> islands;
 
     void listen(FrameworkElement const& target) {
         auto weak=weak_from_this();
@@ -23,7 +23,7 @@ public:
         });
         unloadToken=target.Unloaded([weak](auto const&, auto const&) {
             try { if (auto watch=weak.lock()) {
-                watch->suspended=true;watch->island=nullptr;
+                watch->suspended=true;
                 watch->resetLayout();
                 Log(L"Taskbar anchor unloaded");
             }} catch (...) { LogException(L"Taskbar anchor unload"); }
@@ -85,18 +85,21 @@ private:
         }
         auto host=element.try_as<Grid>();
         if (!lease) lease=std::make_shared<int>();
-        const auto view=taskbar::measure(host,island,&owner->taskbars,lease);
+        auto frame=owner->frame();
+        const auto island=islands->find(host);
+        const auto view=taskbar::measure(host,island,&owner->taskbars,lease,frame->allowElimination);
         if (!view.identity.bar) {
             if (state.binding) state.clear();
             auto status=L"Taskbar waiting for physical taskbar identity match="+
                 std::wstring(view.identity.method)+L" taskbars="+std::to_wstring(view.barCount)+
                 L" centers="+std::to_wstring(view.identity.votes)+L"/"+std::to_wstring(view.anchorCount)+
-                L" width="+std::to_wstring(view.client.width);
+                L" width="+std::to_wstring(view.client.width)+
+                L" island="+std::to_wstring(reinterpret_cast<uintptr_t>(island))+
+                L" elimination="+std::to_wstring(frame->allowElimination);
             if (status!=lastStatus) {lastStatus=status;Log(status);}
             return;
         }
         const bool primary=view.primary();
-        auto frame=owner->frame();
         DWORD alignment=1,bytes=sizeof(alignment);
         const auto result=RegGetValueW(HKEY_CURRENT_USER,
             L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
@@ -107,6 +110,7 @@ private:
         line<<L"Taskbar "<<(primary?L"primary":view.identity.bar?L"secondary":L"local")
             <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
             <<L" hwnd="<<(view.identity.bar?view.identity.bar->window:0)
+            <<L" island="<<reinterpret_cast<uintptr_t>(island)<<L" elimination="<<frame->allowElimination
             <<L" match="<<view.identity.method<<L" centers="<<view.identity.votes<<L"/"<<view.anchorCount
             <<L" source="<<view.source<<L" precise="<<view.precise
             <<L" start="<<bool(view.native.start)<<L" task="<<bool(view.native.task)
@@ -127,6 +131,7 @@ private:
     }
 };
 struct ThreadTaskbars {
+    std::shared_ptr<taskbar::IslandLinks> islands=std::make_shared<taskbar::IslandLinks>();
     std::vector<std::shared_ptr<TaskbarWatch>> watches;
     std::vector<taskbar::Root> roots;
     DispatcherTimer discoveryTimer{nullptr};
@@ -152,6 +157,7 @@ Windows::Foundation::IAsyncAction ClearDispatcher(Windows::UI::Core::CoreDispatc
             state.discoveryTimer=nullptr; state.discoveryToken={};
         }
         state.roots.clear(); state.rootCursor=0;
+        state.islands=std::make_shared<taskbar::IslandLinks>();
     });
     LogHr(L"Taskbar UI cleanup",cleared);
     check_hresult(cleared);
