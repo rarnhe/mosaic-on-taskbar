@@ -60,7 +60,8 @@ public:
         });
         for (auto const& b:snapshot) {
             auto& s=windows[b.window];
-            if (!sameBar(s.bar,b) || s.bar.thread!=b.thread || !b.active) detach(s);
+            if (!sameBar(s.bar,b) || s.bar.thread!=b.thread || !b.active ||
+                (s.bar.bridge && s.bar.bridge!=b.bridge)) detach(s);
             s.bar=b;
         }
     }
@@ -90,6 +91,7 @@ public:
             if (!current || current->strength<6) match=pointerMatch(bars,e);
             if (!match.bar && current && current->strength>=4)
                 match={current->bar,L"cached"};
+            if (!match.bar) match=nativeStartMatch(bars,e,starts,true);
             if (!match.bar && Clock::now()-sampled<std::chrono::seconds(2))
                 match=nativeStartMatch(bars,e,starts);
         }
@@ -102,8 +104,8 @@ public:
         if (!match.bar) return out;
         auto& target=windows.at(match.bar->window);
         const std::wstring_view method=match.method;
-        const unsigned strength=method==L"island-hwnd"?6u:method==L"pointer-hwnd"?5u:
-                                method==L"native-start"?4u:method==L"physical-center"?3u:
+        const unsigned strength=(method==L"island-hwnd" || method==L"bridge-hwnd")?6u:method==L"pointer-hwnd"?5u:
+                                (method==L"native-start" || method==L"start-hwnd")?4u:method==L"physical-center"?3u:
                                 method==L"unique-remaining"?1u:2u;
         if (current!=&target) {
             if (!target.observer.expired() && target.strength>=strength) {

@@ -6,6 +6,21 @@ namespace taskbar {
 inline layout::Box pixels(RECT r) {
     return {double(r.left),double(r.top),double(r.right-r.left),double(r.bottom-r.top)};
 }
+inline void readTaskbarChildren(HWND hwnd,Bar& bar) {
+    auto child=[&](const wchar_t* cls,layout::Box& box) -> uintptr_t {
+        auto h=FindWindowExW(hwnd,nullptr,cls,nullptr);
+        RECT r{};
+        DWORD pid{};
+        if (!h || !GetWindowThreadProcessId(h,&pid) || pid!=GetCurrentProcessId() ||
+            GetAncestor(h,GA_ROOT)!=hwnd || !GetWindowRect(h,&r)) return 0;
+        box=pixels(r);
+        return centerInside(box,bar.client)?reinterpret_cast<uintptr_t>(h):0;
+    };
+    bar.startWindow=child(L"Start",bar.startRect);
+    layout::Box bridge{};
+    auto handle=child(L"Windows.UI.Composition.DesktopWindowContentBridge",bridge);
+    bar.bridge=sameRect(bridge,bar.client,2)?handle:0;
+}
 inline std::vector<Bar> nativeBars() {
     std::vector<Bar> bars;
     std::vector<layout::Box> monitors;
@@ -36,6 +51,7 @@ inline std::vector<Bar> nativeBars() {
             bar.monitor=reinterpret_cast<uintptr_t>(monitor);
             bar.client=client;
             bar.active=true;
+            readTaskbarChildren(hwnd,bar);
         }
     }
     auto order=readingOrder(monitors);

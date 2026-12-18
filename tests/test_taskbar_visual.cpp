@@ -133,6 +133,14 @@ int testIslandLinks() {
         if (!view.identity.bar || view.identity.bar->window!=bars[i].window ||
             view.identity.bar->index!=i || std::wstring_view(view.source)!=L"island-hwnd") return 372;
     }
+    // Model a native bridge snapshot with a real Island child and verify
+    // the ancestor chain rather than accepting the rectangle alone.
+    Lifecycle viaBridge;
+    auto linked=bars[1];
+    linked.bridge=reinterpret_cast<uintptr_t>(links.find(b.root));
+    viaBridge.refresh({linked});
+    auto verified=measure(b.root,links.find(b.root),&viaBridge,leases[1]);
+    if (std::wstring_view(verified.source)!=L"bridge-hwnd") return 378;
     // Exercise the same XAML layout path without supplying an Island source.
     // Keep the actual XAML geometry, substituting only the native observations.
     Lifecycle reverse;
@@ -681,10 +689,22 @@ int testTaskbarDiscovery() {
     Fixture f(false);f.root.Name(L"TaskbarFrame");
     Grid host,repeater;host.Name(L"RootGrid");f.root.Children().Append(host);f.layoutAt(320);
     if (scan(f.root).host!=host || !measure(host).native.ready()) return 306;
+    Grid panel;
+    std::array<Grid,3> grids{};
+    for (auto& grid:grids) {
+        Grid frameNode;frameNode.Name(L"TaskbarFrame");
+        grid.Name(L"RootGrid");
+        Grid buttons;buttons.Name(L"TaskbarFrameRepeater");
+        grid.Children().Append(buttons);
+        frameNode.Children().Append(grid);
+        panel.Children().Append(frameNode);
+    }
+    auto multi=scan(panel);
+    if (multi.hosts.size()!=3 || !std::equal(grids.begin(),grids.end(),multi.hosts.begin())) return 377;
     Retry retry;auto now=Retry::Clock::now();
     if (!retry.due(now)) return 307;
     retry.scanned(now,false);
-    if (retry.due(now) || !retry.due(now+std::chrono::seconds(1))) return 308;
+    if (retry.due(now) || !retry.due(now+std::chrono::milliseconds(50))) return 308;
     repeater.Name(L"TaskbarFrameRepeater");host.Children().Append(repeater);f.layoutAt(320);
     if (scan(f.root).host!=host || !measure(host).native.structure ||
         measure(host).native.start || measure(host).native.task) return 309;

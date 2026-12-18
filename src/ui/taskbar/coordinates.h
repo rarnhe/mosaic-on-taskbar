@@ -160,7 +160,7 @@ struct Surface {
     layout::Box client{};
     Occupancy native;
     std::optional<Mapping> map;
-    unsigned barCount=0,anchorCount=0;
+    unsigned barCount=0,anchorCount=0,localPeers=0;
     Match identity;
     const wchar_t* source=L"none";
     bool precise=false;
@@ -216,10 +216,18 @@ inline Surface measure(Grid const& host,HWND island=nullptr,Lifecycle* lifetime=
     e.hit=hit;
     auto root=xr.Content();
     auto content=root?root.try_as<FrameworkElement>():FrameworkElement{nullptr};
-    if (!island) island=islandWindow(xr);
-    if (!island) island=islandWindow(content);
-    if (!island) island=islandWindow(host);
-    e.window=reinterpret_cast<uintptr_t>(taskbarAncestor(island));
+    auto top=taskbarAncestor(island);
+    e.window=reinterpret_cast<uintptr_t>(top);
+    // A full-width bridge alone proves nothing about an arbitrary Grid.
+    // Require the live Island child to be on its actual HWND parent chain.
+    if (top) {
+        auto child=island;
+        for (unsigned i=0;child && child!=top && i<32;++i) {
+            auto parent=GetAncestor(child,GA_PARENT);
+            if (parent==top) e.bridge=reinterpret_cast<uintptr_t>(child);
+            child=parent;
+        }
+    }
     if (content && layout::validSize(content.ActualWidth(),content.ActualHeight())) {
         try {
             auto local=watcher::bounds(host,content);
@@ -238,6 +246,9 @@ inline Surface measure(Grid const& host,HWND island=nullptr,Lifecycle* lifetime=
         probe(view.native.start);
         for (auto const& item:view.native.probes) probe(item);
         if (e.anchors.empty()) if (auto rect=projectedRect(host)) e.anchors.push_back({*rect,e.host});
+        view.localPeers=static_cast<unsigned>(std::erase_if(e.anchors,[&](auto const& a){
+            return localPeer(a,e.scale,e.island);
+        }));
         view.anchorCount=static_cast<unsigned>(e.anchors.size());
     };
     if (!e.window) probeGeometry();

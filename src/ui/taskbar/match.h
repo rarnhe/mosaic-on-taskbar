@@ -9,6 +9,8 @@ struct Bar {
     bool primary=false,sameThread=false;
     unsigned index=0,thread=0;
     bool active=true;
+    uintptr_t startWindow=0,bridge=0;
+    layout::Box startRect{};
 };
 struct Anchor {
     layout::Box screen,local;
@@ -28,6 +30,7 @@ struct Evidence {
     double scale=1;
     std::optional<layout::Box> start;
     PointerHit hit;
+    uintptr_t bridge=0;
 };
 struct Match {
     std::optional<Bar> bar;
@@ -51,26 +54,45 @@ inline bool sameRect(layout::Box a,layout::Box b,double tolerance) {
     return std::abs(a.x-b.x)<=tolerance && std::abs(a.y-b.y)<=tolerance &&
         sizeMatches(a,b,1,tolerance);
 }
+// Peer rectangles in Islands may be in root-local DIPs or scaled pixels.
+// Neither can identify a monitor, even if a top taskbar covers (0,0).
+inline bool localPeer(Anchor const& a,double scale,layout::Box island) {
+    const auto r=a.local;
+    if (!layout::validSize(r.width,r.height)) return true;
+    for (double factor:{1.,scale}) {
+        if (sameRect(a.screen,{r.x*factor,r.y*factor,r.width*factor,r.height*factor},1) ||
+            sameRect(a.screen,{(r.x+island.x)*factor,(r.y+island.y)*factor,
+                r.width*factor,r.height*factor},1)) return true;
+    }
+    return false;
+}
 // UI Automation starts at each HWND. Compare against the local XAML layout
 // in pixels. A missing measurement on a competing bar cannot break a tie.
 inline Match nativeStartMatch(std::vector<Bar> const& bars,Evidence const& e,
-                              std::vector<NativeStart> const& starts) {
-    if (!e.start || starts.empty()) return {};
+                              std::vector<NativeStart> const& starts,bool direct=false) {
+    if (!e.start || (!direct && starts.empty())) return {};
     const Bar* only=nullptr;
     for (auto const& b:bars) {
         if (!sizeMatches(b.client,e.host,e.scale,1)) continue;
-        auto it=std::find_if(starts.begin(),starts.end(),[&](auto const& item){
-            return sameBar(b,item.bar) && sameRect(b.client,item.bar.client,0);
-        });
-        if (it==starts.end() || !centerInside(it->screen,b.client)) return {};
+        layout::Box screen=b.startRect;
+        if (direct) {
+            if (!b.startWindow) return {};
+        } else {
+            auto it=std::find_if(starts.begin(),starts.end(),[&](auto const& item){
+                return sameBar(b,item.bar) && sameRect(b.client,item.bar.client,0);
+            });
+            if (it==starts.end()) return {};
+            screen=it->screen;
+        }
+        if (!centerInside(screen,b.client)) return {};
         auto expected=*e.start;
         expected={b.client.x+expected.x*e.scale,b.client.y+expected.y*e.scale,
                   expected.width*e.scale,expected.height*e.scale};
-        if (!sameRect(it->screen,expected,2)) continue;
+        if (!sameRect(screen,expected,2)) continue;
         if (only) return {};
         only=&b;
     }
-    if (only) return {*only,L"native-start"};
+    if (only) return {*only,direct?L"start-hwnd":L"native-start"};
     return {};
 }
 inline Match pointerMatch(std::vector<Bar> const& bars,Evidence const& e) {
@@ -89,7 +111,7 @@ inline Match pointerMatch(std::vector<Bar> const& bars,Evidence const& e) {
 inline Match identify(std::vector<Bar> const& bars,Evidence const& e,
                       std::optional<Bar> const& previous={}) {
     for (auto const& b:bars) if (e.window && e.window==b.window)
-        return {b,L"island-hwnd"};
+        return {b,b.bridge && b.bridge==e.bridge?L"bridge-hwnd":L"island-hwnd"};
 
     // A cropped button can still identify the screen. A point on a shared
     // edge belongs to just one half-open client rectangle.

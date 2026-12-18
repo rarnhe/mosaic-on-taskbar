@@ -26,6 +26,12 @@ inline bool candidate(std::wstring_view type,std::wstring_view name) {
 struct ScanResult {
     unsigned visited=0,named=0,truncated=0;
     Grid host{nullptr};
+    std::vector<Grid> hosts;
+    void add(Grid const& grid,bool preferred=false) {
+        if (!grid) return;
+        if (!host || preferred) host=grid;
+        if (std::find(hosts.begin(),hosts.end(),grid)==hosts.end()) hosts.push_back(grid);
+    }
     std::vector<FrameworkElement> trays;
 };
 // Follow the actual traversal path: parent APIs may be incomplete in an Island.
@@ -63,7 +69,7 @@ inline void discover(DependencyObject const& node,ScanResult& result,unsigned de
             (path.inFrame || std::wstring_view(type).starts_with(L"Taskbar.TaskList"));
         if (repeater || start || app) {
             ++result.named;
-            if (path.grid && (!result.host || repeater)) result.host=path.grid;
+            result.add(path.grid,repeater);
             // Its children cannot be better mount points. Occupancy is read
             // separately on every layout tick, even if items arrive later.
             if (path.grid) return;
@@ -71,8 +77,7 @@ inline void discover(DependencyObject const& node,ScanResult& result,unsigned de
         if (!repeater && !start && !app)
             if (auto g=e.try_as<Grid>()) {
                 path.consider(g);
-                if (!result.host && path.inFrame && name==L"RootGrid" && path.grid==g)
-                    result.host=g;
+                if (path.inFrame && name==L"RootGrid" && path.grid==g) result.add(g);
             }
     }
     watcher::children(node,[&](auto const& c){discover(c,result,depth+1,path);});
@@ -146,14 +151,14 @@ inline void collect(DependencyObject const& node,Grid const& host,Occupancy& out
 }
 struct Retry {
     using Clock=std::chrono::steady_clock;
-    inline static constexpr std::array<unsigned,6> delays{0,1,2,4,8,15};
+    inline static constexpr std::array<unsigned,10> delays{0,50,100,200,400,800,1600,3200,6400,15000};
     unsigned attempts=0;
     Clock::time_point next{};
     bool due(Clock::time_point now) const { return attempts<delays.size() && now>=next; }
     void scanned(Clock::time_point now,bool found) {
         if (found) { attempts=static_cast<unsigned>(delays.size()); return; }
         if (attempts<delays.size()) ++attempts;
-        if (attempts<delays.size()) next=now+std::chrono::seconds(delays[attempts]);
+        if (attempts<delays.size()) next=now+std::chrono::milliseconds(delays[attempts]);
     }
     void reset() { attempts=0; next={}; }
 };

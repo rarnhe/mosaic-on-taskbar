@@ -33,16 +33,26 @@ void ScanPending(std::shared_ptr<bridge::Runtime> const& runtime) {
         // Advance before calling into XAML, including exception paths.
         entry.retry.scanned(now,false);
         try {
+            // The diagnostic root may initially point at a placeholder.
+            // Re-read Content on each retry, including without another Add.
             auto result=taskbar::scan(root);
+            if (!result.host) if (auto element=root.try_as<UIElement>()) {
+                auto xr=element.XamlRoot();
+                auto content=xr?xr.Content():UIElement{nullptr};
+                if (content && content!=root) {
+                    auto updated=taskbar::scan(content);
+                    if (updated.host) result=std::move(updated);
+                }
+            }
             Log(L"Taskbar discovery root class="+std::wstring(get_class_name(root).c_str())+
                 L" attempt="+std::to_wstring(attempt)+L" nodes="+std::to_wstring(result.visited)+
-                L" named="+std::to_wstring(result.named)+L" trays="+std::to_wstring(result.trays.size())+
+                L" hosts="+std::to_wstring(result.hosts.size())+L" named="+std::to_wstring(result.named)+L" trays="+std::to_wstring(result.trays.size())+
                 L" host="+(result.host?std::wstring(result.host.Name().c_str()):L"<none>")+
                 L" truncated="+std::to_wstring(result.truncated));
             for (auto const& tray:result.trays) QueueTaskbar(tray,runtime);
             // A tray may be realized before the task list on the same root.
             if (result.host) {
-                QueueTaskbar(result.host,runtime);
+                for (auto const& grid:result.hosts) QueueTaskbar(grid,runtime);
                 // QueueTaskbar may re-enter visual callbacks. Find the entry again.
                 for (auto& r:state.roots) if (r.node.get()==root) { r.retry.scanned(now,true); break; }
             }
@@ -75,7 +85,7 @@ void QueueRoot(DependencyObject const& root,std::shared_ptr<bridge::Runtime> con
     if (rearm) state.rootCursor=state.roots.size()-1;
     if (!state.discoveryTimer) {
         state.discoveryTimer=DispatcherTimer{};
-        state.discoveryTimer.Interval(std::chrono::milliseconds(250));
+        state.discoveryTimer.Interval(std::chrono::milliseconds(50));
         state.discoveryToken=state.discoveryTimer.Tick([owner=std::weak_ptr(runtime)](auto const&,auto const&) {
             try { if (auto active=owner.lock()) ScanPending(active); }
             catch (...) { LogException(L"Taskbar discovery timer"); }
@@ -102,6 +112,20 @@ void ObserveElement(FrameworkElement const& element,bool candidate,bool rootEven
     // nearest Grid during a button's Add notification.
     auto xr=element.XamlRoot();
     auto content=xr?xr.Content():UIElement{nullptr};
+    if (rootEvent) {
+        QueueRoot(element,runtime,true);
+        // The internal visual above a RootScrollViewer may be a plain
+        // DependencyObject, with sibling Island trees outside Content.
+        try {
+            DependencyObject top=element;
+            for (unsigned i=0;i<32;++i) {
+                auto parent=Media::VisualTreeHelper::GetParent(top);
+                if (!parent || parent==top) break;
+                top=parent;
+            }
+            if (top!=element) QueueRoot(top,runtime,true);
+        } catch (...) { LogException(L"Taskbar root ancestry"); }
+    }
     if (content) QueueRoot(content,runtime,named || rootEvent);
-    if (!content || named) QueueRoot(watcher::rootOf(element),runtime,named || rootEvent);
+    if (!content || named || rootEvent) QueueRoot(watcher::rootOf(element),runtime,named || rootEvent);
 }

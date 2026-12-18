@@ -90,7 +90,11 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 
 在所属 UI 线程上按 `DesktopWindowXamlSource.Content.XamlRoot` 和 RootGrid 的 XamlRoot 建立关联。通过 `IDesktopWindowXamlSourceNative::get_WindowHandle` 获取 Island 窗口，再通过 `GetAncestor(GA_ROOT)` 核对本进程的任务栏 HWND。直接关联成功时日志显示 `match=island-hwnd`，`island` 为子窗口句柄。若已知顶层 HWND 尚未进入快照，等待下一次枚举。
 
-没有直接句柄时，后台线程从本进程各任务栏 HWND 查询 UI Automation 的 StartButton 屏幕矩形，按缩放比例与 XAML 内的 Start 边界比较。同尺寸候选必须都有有效观测且仅一处匹配，日志显示 `source=native-start`。查询分批执行，启动时采样，未定位的宿主每次请求最多重试四次。匹配失败仍可使用物理中心、缓存、线程类别和尺寸。
+冷启动会扫描诊断根、上层视觉树和可用的窗口内容，单次扫描收集多个独立宿主。首轮重试间隔 50ms，后续逐步退避。若 Explorer 尚未公开任务栏视觉树，仍需等待后续通知。日志中的 `hosts` 为该次扫描发现的宿主数量。
+
+原生快照同步读取 Start 子窗口与 DesktopWindowContentBridge。仅在 Island 窗口的父链命中该 Bridge 时使用 `bridge-hwnd`，同尺寸的 Bridge 矩形本身不用于分配。缺少直接关联时先用 Start 子窗口矩形匹配（`start-hwnd`，允许 2px 偏差）。若同尺寸候选的 Start 位置相同，保留歧义。与本地布局或其缩放值一致的 AutomationPeer 矩形计入 `localPeers`，不参与物理坐标投票。
+
+作为备用路径，后台线程从本进程各任务栏 HWND 查询 UI Automation 的 StartButton 屏幕矩形，按缩放比例与 XAML 内的 Start 边界比较。同尺寸候选必须都有有效观测且仅一处匹配，日志显示 `source=native-start`。查询分批执行，启动时采样，未定位的宿主每次请求最多重试四次。匹配失败仍可使用物理中心、缓存、线程类别和尺寸。
 
 若两个任务栏布局完全相同，可将鼠标在各自的任务栏上缓慢移动。程序仅在 RootGrid 收到鼠标事件时核对命中的窗口、物理坐标和本地坐标，成功后记录 `source=pointer-hwnd`，不点击、不移动鼠标、不记录鼠标轨迹。原生 Island 句柄优先于以上两种方式。日志中的 `Taskbar native` 记录原生窗口层次及 Start 矩形，`Taskbar association` 记录已检查的 Source 数量、根匹配、句柄查询结果和控件坐标。`nativeHr=0x00000001` 在没有匹配根时表示尚未调用句柄接口。
 

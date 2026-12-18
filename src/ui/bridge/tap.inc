@@ -53,7 +53,18 @@ struct Watcher:implements<Watcher,IVisualTreeServiceCallback,non_agile>{
                     }
                 }
             }
-            if (!element) return S_OK;
+            if (!element) {
+                // PopupRoot, media roots and other internal roots need not
+                // implement FrameworkElement. Retain the actual visual root.
+                if (rootEvent) if (auto node=obj.try_as<DependencyObject>()) {
+                    auto dispatcher=node.Dispatcher();
+                    if (dispatcher && dispatcher.HasThreadAccess() &&
+                        runtime->trackUi(reinterpret_cast<uintptr_t>(get_abi(dispatcher)),
+                            LocalTaskbars(),[dispatcher]{return ClearDispatcher(dispatcher);}))
+                        QueueRoot(node,runtime,true);
+                }
+                return S_OK;
+            }
             if (!source && relation.Parent && (sourceParent || taskbar::frame(type,name))) {
                 com_ptr<::IInspectable> parent;
                 if (SUCCEEDED(diag->GetIInspectableFromHandle(relation.Parent,parent.put())) && parent) {
@@ -129,6 +140,16 @@ struct Tap:implements<Tap,IObjectWithSite,non_agile>{
                 check_hresult(result);
                 binding->advised=true;
             }
+            // Seed cold discovery even when initial diagnostics contains only
+            // overlay roots. Window.Current can be absent for desktop islands.
+            try {
+                auto window=Windows::UI::Xaml::Window::Current();
+                if (window && window.Dispatcher().HasThreadAccess()) {
+                    auto content=window.Content();
+                    if (content) if (auto element=content.try_as<FrameworkElement>())
+                        ObserveElement(element,false,true,runtime,nullptr);
+                }
+            } catch (...) { LogException(L"Taskbar initial Window content"); }
             RequestNativeProbe(runtime,true);
             LogHr(L"SetSite",S_OK); return S_OK;
         } catch (...) {

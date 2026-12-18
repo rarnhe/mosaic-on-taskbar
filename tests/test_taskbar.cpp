@@ -10,6 +10,32 @@
 int main(int argc, char** argv) {
     using namespace layout;
     const std::string_view scenario=argc==2?argv[1]:"";
+    if (scenario=="start-hwnd") {
+        using namespace taskbar;
+        Bar b{397030,2,{-1920,1032,1920,48},false,false,1,7792};
+        Bar c{724416,3,{0,1032,1920,48},true,false,2,7792};
+        b.startWindow=459326;b.startRect={-1203,1032,45,48};b.bridge=787180;
+        c.startWindow=1704800;c.startRect={739,1032,45,48};c.bridge=592808;
+        Evidence e;e.host={0,0,1920,48};e.start=Box{718,0,45,48};
+        if (!localPeer({*e.start,*e.start},1,{}) ||
+            !localPeer({{897.5,0,56.25,60},*e.start},1.25,{}) ||
+            localPeer({b.startRect,*e.start},1,{})) return 204;
+        Lifecycle l;l.refresh({c,b});
+        auto token=std::make_shared<int>();
+        auto m=l.bind(token,e,7792);
+        if (!m.identity.bar || m.identity.bar->index!=1 || std::wstring_view(m.source)!=L"start-hwnd") return 205;
+        b.startRect.x=-1181;
+        l.refresh({});l.refresh({b,c});
+        e.start->x=740;
+        if (l.bind(token,e,7792).identity.bar) return 206;
+        l.publishStarts({{b,{-1180,1032,45,48}},{c,{740,1032,45,48}}});
+        if (l.bind(token,e,7792).identity.bar) return 207;
+        e.window=c.window;e.bridge=c.bridge;
+        if (std::wstring_view(l.bind(token,e,7792).source)!=L"bridge-hwnd") return 208;
+        c.bridge=1234;l.refresh({c,b});e.window=e.bridge=0;
+        if (l.bind(token,e,7792).identity.bar) return 209;
+        return 0;
+    }
     if (scenario=="native-association") {
         using namespace taskbar;
         Bar a{1,10,{-3000,1872,1080,48},false,false,0,42};

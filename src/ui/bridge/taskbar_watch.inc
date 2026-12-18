@@ -124,7 +124,7 @@ private:
             std::wostringstream info;
             info<<L"Taskbar association sources="<<trace.live<<L" withContent="<<trace.withContent
                 <<L" matchingRoot="<<trace.matched<<L" nativeHr="<<diagnostics::hr(trace.hr)
-                <<L" width="<<view.client.width<<L" scale="<<view.scale;
+                <<L" localPeers="<<view.localPeers<<L" width="<<view.client.width<<L" scale="<<view.scale;
             auto box=[&](auto r){info<<L"("<<r.x<<L","<<r.y<<L","<<r.width<<L","<<r.height<<L")";};
             if (view.native.startBox) {info<<L" localStart=";box(*view.native.startBox);}
             for (auto const& a:view.anchors) {
@@ -158,6 +158,7 @@ private:
         line<<L"Taskbar "<<(primary?L"primary":view.identity.bar?L"secondary":L"local")
             <<L" host="<<element.Name().c_str()<<L" "<<view.client.width<<L"x"<<view.client.height
             <<L" hwnd="<<(view.identity.bar?view.identity.bar->window:0)
+            <<L" startHwnd="<<view.identity.bar->startWindow<<L" bridge="<<view.identity.bar->bridge
             <<L" island="<<reinterpret_cast<uintptr_t>(island)<<L" elimination="<<frame->allowElimination
             <<L" match="<<view.identity.method<<L" centers="<<view.identity.votes<<L"/"<<view.anchorCount
             <<L" source="<<view.source<<L" precise="<<view.precise
