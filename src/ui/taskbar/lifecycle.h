@@ -74,6 +74,14 @@ public:
         }
         return result;
     }
+    std::optional<layout::Box> sampledStart(Bar const& bar) {
+        std::lock_guard lock(mutex);
+        if (Clock::now()-sampled<std::chrono::seconds(3))
+            for (auto const& item:starts)
+                if (sameBar(item.bar,bar) && sameRect(item.bar.client,bar.client,1))
+                    return item.screen;
+        return {};
+    }
     void publishStarts(std::vector<NativeStart> snapshot) {
         std::lock_guard lock(mutex);
         starts=std::move(snapshot);

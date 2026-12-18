@@ -197,6 +197,50 @@ int testIslandLinks() {
     if (taskbarAncestor(links.find(replacement))!=b.window) return 373;
     return 0;
 }
+int testNativeDesktop() {
+    using namespace taskbar;
+    using taskbar_ipc::Mode;
+    auto started=HostLayout::Clock::now();
+    taskbar_ipc::Frame data{{{Mode::normal,L"a",L"g"},{Mode::mosaic,L"z",L""},
+        {Mode::mosaic,L"v",L""},{Mode::mosaic,L"h",L""},
+        {Mode::mosaic,L"dd",L""},{Mode::mosaic,L"hh",L""}},started,1};
+    struct Parents {
+        HWND windows[3]{};
+        ~Parents(){for(auto h:windows) if(h) DestroyWindow(h);}
+    } parents;
+    winrt::Windows::UI::Composition::Compositor compositor;
+    std::array<DesktopSurface,3> hosts;
+    for (unsigned i=0;i<3;++i) {
+        auto& h=parents.windows[i];
+        h=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,1920,48,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        winrt::check_bool(h!=nullptr);
+        double x=i==0?-3000:i==1?-1920:0,y=i==0?1872:1032,w=i==0?1080:1920;
+        Bar bar{reinterpret_cast<uintptr_t>(h),10+i,{x,y,w,48},i==2,true,i};
+        auto& surface=hosts[i];
+        surface.attach(bar,compositor);
+        layout::Box start{x+w/2-120,y,45,48};
+        auto slots=nativeSections(bar,1,true,start,{{x+w-180,y,180,48}});
+        if (slots.size()!=2 || slots[1].along+slots[1].length>w-180) return 401;
+        if (!surface.paint(bar,1,true,slots,data,false) || surface.layout.visibleMask!=3 ||
+            surface.layout.first!=2*i+1 || !surface.owns(h)) return 402;
+        if (!surface.observation.expired() || !surface.layout.screens[1]->dotIdentity()) return 403;
+    }
+    if (HostLayout::Clock::now()-started>=std::chrono::seconds(2)) return 404;
+    auto& s=hosts[1];
+    auto id=s.layout.screens[1]->dotIdentity();
+    HostLayout measured;
+    measured.pending=s.layout.pending;
+    measured.pending[0].length-=24;
+    auto token=std::make_shared<int>();
+    s.refine(measured,{parents.windows[1],s.bar.client,-1920,1032,1,false,1},true,false,token);
+    if (!s.paint(s.bar,1,true,{},data,false) || s.layout.pending!=measured.pending ||
+        s.layout.screens[1]->dotIdentity()!=id) return 405;
+    token.reset();
+    if (s.paint(s.bar,1,true,{},data,false) || s.layout.visibleMask) return 406;
+    auto left=nativeSections(s.bar,1,false,{-1920,1032,45,48},{{-1875,1032,200,48}});
+    if (left.size()!=1 || left.front().along!=245) return 407;
+    return 0;
+}
 int testColdBridges() {
     using namespace taskbar;
     Fixture a(false,true),b(false,true),c(false,true);
@@ -837,6 +881,7 @@ int main(int argc,char** argv) {
         const int result=scenario=="mosaic-emoji"?testMosaicEmoji():
                          scenario=="composition-emoji"?testCompositionEmoji():
                          scenario=="composition-track"?testCompositionTrack():
+                         scenario=="native-desktop"?testNativeDesktop():
                          scenario=="cold-bridges"?testColdBridges():
                          scenario=="island-links"?testIslandLinks():
                          scenario=="three-displays"?testThreeDisplays():

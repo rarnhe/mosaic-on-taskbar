@@ -1,3 +1,78 @@
+struct DesktopHosts {
+    std::map<uintptr_t,std::unique_ptr<taskbar::DesktopSurface>> items;
+    Windows::UI::Composition::Compositor compositor{nullptr};
+    DispatcherTimer timer{nullptr};
+    event_token token{};
+    bool busy=false;
+    unsigned shownCount=0;
+    void reset() {
+        if (timer) {timer.Stop();timer.Tick(token);timer=nullptr;}
+        items.clear();compositor=nullptr;shownCount=0;
+    }
+    void tick(bridge::Runtime& runtime) {
+        if (busy || runtime.stopping()) return;
+        busy=true;
+        struct Scope {bool& b;~Scope(){b=false;}} scope{busy};
+        auto bars=taskbar::nativeBars();
+        std::erase_if(bars,[](auto const& bar){return !bar.active || bar.thread!=GetCurrentThreadId();});
+        std::erase_if(items,[&](auto const& pair){
+            return std::none_of(bars.begin(),bars.end(),[&](auto const& bar){
+                return taskbar::sameBar(pair.second->bar,bar) &&
+                    pair.second->owns(reinterpret_cast<HWND>(bar.window));
+            });
+        });
+        auto frame=runtime.frame();
+        const bool centered=taskbar::centeredBar();
+        const bool light=taskbar::systemOption(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            L"SystemUsesLightTheme",false);
+        unsigned shown=0;
+        for (auto const& b:bars) try {
+            auto parent=reinterpret_cast<HWND>(b.window);
+            if (!items.contains(b.window)) {
+                if (!compositor) compositor=Windows::UI::Composition::Compositor{};
+                auto next=std::make_unique<taskbar::DesktopSurface>();
+                next->attach(b,compositor);
+                items.emplace(b.window,std::move(next));
+            }
+            auto& surface=*items.at(b.window);
+            double scale=GetDpiForWindow(parent)/96.;
+            if (scale<=0) scale=1;
+            std::vector<taskbar::Section> initial;
+            if (surface.observation.expired() || surface.aligned!=centered ||
+                surface.dpiScale!=scale || !taskbar::sameRect(surface.bar.client,b.client,0)) {
+                auto start=runtime.taskbars.sampledStart(b).value_or(b.startRect);
+                initial=taskbar::nativeSections(b,scale,centered,start,taskbar::nativeControls(parent));
+            }
+            if (surface.paint(b,scale,centered,std::move(initial),*frame,light)) ++shown;
+            auto status=L"Taskbar desktop hwnd="+std::to_wstring(b.window)+
+                L" layout="+(surface.observation.expired()?L"native":L"xaml")+
+                L" firstRegion="+std::to_wstring(surface.layout.first)+
+                L" visibleMask="+std::to_wstring(surface.layout.visibleMask)+
+                L" request="+std::to_wstring(frame->request);
+            if (surface.last!=status) {surface.last=status;Log(status);}
+        } catch (...) {
+            items.erase(b.window);
+            LogException(L"Taskbar desktop surface");
+        }
+        if (shownCount!=shown) {
+            shownCount=shown;
+            Log(L"Taskbar desktop displayed="+std::to_wstring(shown)+L"/"+std::to_wstring(bars.size())+
+                L" runtimeMs="+std::to_wstring(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now()-runtime.taskbars.started).count()));
+        }
+    }
+    void start(std::shared_ptr<bridge::Runtime> const& owner) {
+        if (timer) return;
+        timer=DispatcherTimer{};
+        timer.Interval(std::chrono::milliseconds(100));
+        token=timer.Tick([weak=std::weak_ptr(owner),this](auto const&,auto const&){
+            try {if (auto active=weak.lock()) tick(*active);}
+            catch (...) {LogException(L"Taskbar desktop tick");}
+        });
+        timer.Start();
+    }
+};
+DesktopHosts& Desktop() {static thread_local DesktopHosts hosts;return hosts;}
 class TaskbarWatch : public std::enable_shared_from_this<TaskbarWatch> {
 public:
     TaskbarWatch(FrameworkElement const& target,std::shared_ptr<bridge::Runtime> const& owner)
@@ -149,12 +224,23 @@ private:
             return;
         }
         const bool primary=view.primary();
-        DWORD alignment=1,bytes=sizeof(alignment);
-        const auto result=RegGetValueW(HKEY_CURRENT_USER,
-            L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
-            L"TaskbarAl",RRF_RT_REG_DWORD,nullptr,&alignment,&bytes);
-        const bool centered=result!=ERROR_SUCCESS || alignment!=0;
-        const bool shown=state.render(host,view,*frame,centered);
+        const bool centered=taskbar::centeredBar();
+        bool shown=false;
+        auto& desktops=Desktop().items;
+        auto entry=desktops.find(view.identity.bar->window);
+        if (entry!=desktops.end()) {
+            if (state.layer.element()) state.clear();
+            auto& surface=*entry->second;
+            if (view.precise && view.map && state.prepare(host,view,centered,true)) {
+                surface.refine(state,*view.map,centered,host.ActualTheme()==ElementTheme::Light,lease);
+            }
+            shown=surface.layout.visibleMask!=0;
+            state.visibleMask=surface.layout.visibleMask;
+            state.first=surface.layout.first;
+            state.status=surface.observation.expired()?L"desktop native":L"desktop refined";
+        } else {
+            shown=state.render(host,view,*frame,centered);
+        }
         if (state.samples>=4 && timer.Interval()!=std::chrono::milliseconds(100))
             timer.Interval(std::chrono::milliseconds(100));
         const auto progress=owner->taskbars.progress(lease,shown);
@@ -210,6 +296,7 @@ Windows::Foundation::IAsyncAction ClearDispatcher(Windows::UI::Core::CoreDispatc
     co_await dispatcher.RunAsync(Windows::UI::Core::CoreDispatcherPriority::Normal,[&cleared]() {
         auto& state=*LocalTaskbars();
         cleared=S_OK;
+        Desktop().reset();
         std::erase_if(state.watches,[&](auto const& watch) {
             try { watch->close(); return true; }
             catch (...) { cleared=to_hresult(); LogException(L"Taskbar teardown"); return false; }

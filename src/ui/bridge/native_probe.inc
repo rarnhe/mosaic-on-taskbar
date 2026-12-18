@@ -26,7 +26,7 @@ void ProbeNative(bridge::Runtime& runtime,bool dump) {
         unsigned left=64;
         EnumChildWindows(hwnd,DescribeChild,reinterpret_cast<LPARAM>(&left));
     }
-    if (bars.size()<2 || runtime.stopping()) return;
+    if (bars.empty() || runtime.stopping()) return;
     com_ptr<IUIAutomation> client;
     check_hresult(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,
         __uuidof(IUIAutomation),client.put_void()));

@@ -29,7 +29,7 @@ struct HostLayout {
         first=0;hide();screens={};layer.detach();binding.reset();space={};pending.clear();
         samples=0;
     }
-    bool prepare(Grid const& host,Surface const& view,bool centered) {
+    bool prepare(Grid const& host,Surface const& view,bool centered,bool observeOnly=false) {
         if (view.identity.bar && binding && !sameBar(*binding,*view.identity.bar)) clear();
         if (view.barCount) binding=view.identity.bar;
         space={};
@@ -42,7 +42,7 @@ struct HostLayout {
         if (!view.native.complete) return wait(L"native scan truncated");
         if (!view.native.ready()) return wait(L"waiting for taskbar controls");
         auto previous=layer.element();
-        if (!layer.ensure(host)) return wait(L"another overlay present");
+        if (!observeOnly && !layer.ensure(host)) return wait(L"another overlay present");
         if (previous!=layer.element()) {
             screens={};samples=0;pending.clear();
         }
@@ -80,6 +80,10 @@ struct HostLayout {
         }
         auto root=layer.element();
         const bool light=host.ActualTheme()==ElementTheme::Light;
+        return draw(root,light,frame);
+    }
+    bool draw(winrt::Windows::UI::Composition::ContainerVisual const& root,bool light,
+              taskbar_ipc::Frame const& frame) {
         const auto seed=static_cast<unsigned>(frame.epoch.time_since_epoch().count()) ^
                         static_cast<unsigned>(frame.request);
         visibleMask=0;
@@ -100,3 +104,5 @@ struct HostLayout {
     }
 };
 }
+
+#include "desktop.h"

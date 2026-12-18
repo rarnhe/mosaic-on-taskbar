@@ -203,6 +203,7 @@ void StartOwner(std::shared_ptr<bridge::Runtime> const& runtime,IXamlDiagnostics
     }
     if (!runtime->trackUi(reinterpret_cast<uintptr_t>(get_abi(dispatcher)),LocalTaskbars(),
         [dispatcher]{return ClearDispatcher(dispatcher);})) return;
+    Desktop().start(runtime);
     state.cold=DispatcherTimer{};
     state.cold.Interval(std::chrono::milliseconds(16));
     state.coldToken=state.cold.Tick([owner=std::weak_ptr(runtime)](auto const& sender,auto const&) {
