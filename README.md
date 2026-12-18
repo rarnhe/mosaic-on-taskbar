@@ -86,7 +86,7 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 
 ### 原生首次显示
 
-任务栏所属线程为每条可见任务栏建立禁用输入的子窗口及 DesktopWindowTarget。初始布局读取 Start、任务图标和托盘窗口，结合 UI Automation 的 Start 采样，居中时额外预留对称图标区域。原生控件边界不一定覆盖所有小组件。XAML 就绪后在同一个 Composition 容器内校正区域，观察对象失效时恢复原生布局。创建桌面目标失败时保留原 XAML 挂载路径。
+任务栏所属线程为每条可见任务栏建立禁用输入的子窗口及 DesktopWindowTarget。初始布局读取 Start、任务图标和托盘窗口，结合 UI Automation 的 Start 和按钮边界采样，居中时额外预留对称图标区域。子窗口只覆盖有内容的显示区域，原生控件边界不一定覆盖所有小组件。XAML 就绪后在同一个 Composition 容器内校正区域，观察对象失效时恢复原生布局。创建桌面目标失败时保留原 XAML 挂载路径。
 
 以 Launcher 时间为起点查看同一线程的 `Taskbar desktop displayed=3/3`，同时核对三条不同 HWND 的 `visibleMask=3` 和 `firstRegion=1/3/5`。掩码 1、2 分别代表第一个和第二个区域，3 代表两个均已提交。测试 `taskbar_native_desktop` 使用三个原生父窗口和模拟屏幕坐标，无 RootGrid，验证 2 秒内完成六个区域的绘制提交。真实 Explorer 的窗口层级、交互和上屏耗时需实机复核。
 

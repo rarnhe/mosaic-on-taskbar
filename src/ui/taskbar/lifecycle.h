@@ -26,6 +26,7 @@ class Lifecycle {
     using Clock=std::chrono::steady_clock;
     Clock::time_point sampled{};
     std::vector<NativeStart> starts;
+    std::map<uintptr_t,std::vector<layout::Box>> buttons;
 
     static void detach(TaskbarState& s) {
         s.observer.reset();
@@ -74,16 +75,23 @@ public:
         }
         return result;
     }
-    std::optional<layout::Box> sampledStart(Bar const& bar) {
+    std::optional<layout::Box> sampledStart(Bar const& bar,std::vector<layout::Box>& controls) {
         std::lock_guard lock(mutex);
         if (Clock::now()-sampled<std::chrono::seconds(3))
             for (auto const& item:starts)
-                if (sameBar(item.bar,bar) && sameRect(item.bar.client,bar.client,1))
+                if (sameBar(item.bar,bar) && sameRect(item.bar.client,bar.client,1) &&
+                    item.bar.bridge==bar.bridge && item.bar.startWindow==bar.startWindow &&
+                    (!bar.startWindow || sameRect(item.bar.startRect,bar.startRect,2))) {
+                    auto it=buttons.find(bar.window);
+                    if (it!=buttons.end()) controls.insert(controls.end(),it->second.begin(),it->second.end());
                     return item.screen;
+                }
         return {};
     }
-    void publishStarts(std::vector<NativeStart> snapshot) {
+    void publishStarts(std::vector<NativeStart> snapshot,
+                       std::map<uintptr_t,std::vector<layout::Box>> obstacles={}) {
         std::lock_guard lock(mutex);
+        buttons=std::move(obstacles);
         starts=std::move(snapshot);
         sampled=Clock::now();
     }

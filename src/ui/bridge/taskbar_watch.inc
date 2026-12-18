@@ -40,8 +40,10 @@ struct DesktopHosts {
             std::vector<taskbar::Section> initial;
             if (surface.observation.expired() || surface.aligned!=centered ||
                 surface.dpiScale!=scale || !taskbar::sameRect(surface.bar.client,b.client,0)) {
-                auto start=runtime.taskbars.sampledStart(b).value_or(b.startRect);
-                initial=taskbar::nativeSections(b,scale,centered,start,taskbar::nativeControls(parent));
+                auto controls=taskbar::nativeControls(parent);
+                auto sample=runtime.taskbars.sampledStart(b,controls);
+                auto start=sample.value_or(b.startRect);
+                initial=taskbar::nativeSections(b,scale,centered,start,controls);
             }
             if (surface.paint(b,scale,centered,std::move(initial),*frame,light)) ++shown;
             auto status=L"Taskbar desktop hwnd="+std::to_wstring(b.window)+
@@ -54,6 +56,8 @@ struct DesktopHosts {
             items.erase(b.window);
             LogException(L"Taskbar desktop surface");
         }
+        if (!bars.empty() && !runtime.taskbars.missing(GetCurrentThreadId()).empty())
+            RequestNativeProbe(runtime.shared_from_this());
         if (shownCount!=shown) {
             shownCount=shown;
             Log(L"Taskbar desktop displayed="+std::to_wstring(shown)+L"/"+std::to_wstring(bars.size())+

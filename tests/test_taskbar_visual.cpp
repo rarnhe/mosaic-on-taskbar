@@ -223,6 +223,12 @@ int testNativeDesktop() {
         if (slots.size()!=2 || slots[1].along+slots[1].length>w-180) return 401;
         if (!surface.paint(bar,1,true,slots,data,false) || surface.layout.visibleMask!=3 ||
             surface.layout.first!=2*i+1 || !surface.owns(h)) return 402;
+        auto region=CreateRectRgn(0,0,0,0);
+        if (!region) return 408;
+        bool safe=GetWindowRgn(surface.child,region)!=ERROR && PtInRegion(region,10,20) &&
+            !PtInRegion(region,int(w/2),20) && !PtInRegion(region,int(w)-10,20);
+        DeleteObject(region);
+        if (!safe) return 409;
         if (!surface.observation.expired() || !surface.layout.screens[1]->dotIdentity()) return 403;
     }
     if (HostLayout::Clock::now()-started>=std::chrono::seconds(2)) return 404;

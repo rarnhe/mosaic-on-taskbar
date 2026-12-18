@@ -64,6 +64,26 @@ struct DesktopSurface {
     bool aligned=false,light=false;
     double dpiScale=1;
     std::wstring last;
+    std::vector<Section> clipped;
+    unsigned clipMask=0;
+    void updateClip(double scale) {
+        if (clipMask==layout.visibleMask && clipped==layout.pending) return;
+        HRGN region=CreateRectRgn(0,0,0,0);
+        winrt::check_bool(region!=nullptr);
+        for (size_t i=0;i<layout.pending.size();++i) {
+            if (!(layout.visibleMask&(1u<<i))) continue;
+            auto b=layout.pending[i].box();
+            HRGN part=CreateRectRgn(int(std::ceil(b.x*scale)),int(std::ceil(b.y*scale)),
+                int(std::floor((b.x+b.width)*scale)),int(std::floor((b.y+b.height)*scale)));
+            int result=part?CombineRgn(region,region,part,RGN_OR):ERROR;
+            if (part) DeleteObject(part);
+            if (result==ERROR) {DeleteObject(region);throw winrt::hresult_error(E_FAIL);}
+        }
+        // Windows owns the region only after a successful call.
+        if (!SetWindowRgn(child,region,TRUE)) {DeleteObject(region);throw winrt::hresult_error(E_FAIL);}
+        clipped=layout.pending;
+        clipMask=layout.visibleMask;
+    }
     bool owns(HWND parent) const {
         return child && IsWindow(child) && GetParent(child)==parent &&
             GetWindowLongPtrW(child,GWLP_USERDATA)==reinterpret_cast<LONG_PTR>(this);
@@ -109,6 +129,7 @@ struct DesktopSurface {
         root.Size({float(w/scale),float(h/scale)});
         root.Scale({float(scale),float(scale),1});
         const bool visible=layout.draw(root,precise?light:systemLight,frame);
+        if (visible) updateClip(scale);
         RECT client{};
         GetClientRect(child,&client);
         if (client.right!=w || client.bottom!=h || !!IsWindowVisible(child)!=visible)

@@ -38,6 +38,12 @@ void ProbeNative(bridge::Runtime& runtime,bool dump) {
     auto hr=client->CreatePropertyCondition(UIA_AutomationIdPropertyId,id,condition.put());
     VariantClear(&id);
     check_hresult(hr);
+    std::map<uintptr_t,std::vector<layout::Box>> obstacles;
+    com_ptr<IUIAutomationCondition> buttons;
+    VARIANT kind{};
+    kind.vt=VT_I4;
+    kind.lVal=UIA_ButtonControlTypeId;
+    client->CreatePropertyCondition(UIA_ControlTypePropertyId,kind,buttons.put());
     std::vector<taskbar::NativeStart> starts;
     for (auto const& b:bars) {
         if (!b.active || runtime.stopping()) continue;
@@ -49,12 +55,27 @@ void ProbeNative(bridge::Runtime& runtime,bool dump) {
         if (SUCCEEDED(hr) && button) hr=button->get_CurrentBoundingRectangle(&r);
         auto box=taskbar::pixels(r);
         if (SUCCEEDED(hr) && taskbar::centerInside(box,b.client)) starts.push_back({b,box});
+        // The legacy task list can omit pinned buttons, search and widgets.
+        com_ptr<IUIAutomationElementArray> elements;
+        int count=0;
+        if (root && buttons && SUCCEEDED(root->FindAll(TreeScope_Descendants,buttons.get(),elements.put())) &&
+            elements && SUCCEEDED(elements->get_Length(&count))) {
+            for (int i=0;i<count && i<96 && !runtime.stopping();++i) {
+                com_ptr<IUIAutomationElement> item;
+                RECT bounds{};
+                if (FAILED(elements->GetElement(i,item.put())) || !item ||
+                    FAILED(item->get_CurrentBoundingRectangle(&bounds))) continue;
+                auto rect=taskbar::pixels(bounds);
+                if (taskbar::centerInside(rect,b.client) && !taskbar::sameRect(rect,b.client,2))
+                    obstacles[b.window].push_back(rect);
+            }
+        }
         std::wostringstream line;
         line<<L"Taskbar native Start hwnd="<<b.window<<L" hr="<<diagnostics::hr(hr)
             <<L" found="<<bool(button)<<L" rect=("<<r.left<<L","<<r.top<<L","<<r.right<<L","<<r.bottom<<L")";
         Log(line.str());
     }
-    runtime.taskbars.publishStarts(std::move(starts));
+    runtime.taskbars.publishStarts(std::move(starts),std::move(obstacles));
 }
 void RequestNativeProbe(std::shared_ptr<bridge::Runtime> const& runtime,bool dump=false) noexcept {
     static std::atomic_bool busy=false;
