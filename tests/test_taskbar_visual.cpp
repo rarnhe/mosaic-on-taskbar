@@ -25,7 +25,7 @@ int testCompositionTrack() {
     auto data=b.screens[0]->titleData();
     auto viewport=track.element(),moving=track.animationTarget();
     if (track.element().Offset().x!=0 || viewport.Size().x!=120 || !viewport.Clip() ||
-        !track.scrolling() || track.origin()!=epoch || b.root.Children().Size()!=3) return 261;
+        !track.scrolling() || track.origin()!=epoch || b.root.Children().Count()!=3) return 261;
     // Immediate reclip on task button growth; geometry and epoch survive.
     width=100;
     if (!paint() || track.element()!=viewport || track.animationTarget()!=moving ||
@@ -47,7 +47,7 @@ int testCompositionTrack() {
     if (!paint() || b.screens[0]->dotIdentity()!=dot ||
         b.screens[0]->dotTrack().origin()!=epoch) return 267;
     b.clear();
-    return b.root.Children().Size()?268:0;
+    return b.root.Children().Count()?268:0;
 }
 int testNativeDesktop() {
     using namespace taskbar;
@@ -204,7 +204,7 @@ int testCompositionNormal() {
     if (!normal.configure(L"CPU 25% 中文",L"状态",false,false) ||
         normal.title.element().Shapes().Size()!=1 || normal.message.element().Shapes().Size()!=1 ||
         normal.element().Size().y!=normal.title.height()+normal.message.height() ||
-        host.Children().Size()!=1) return 248;
+        host.Children().Count()!=1) return 248;
     auto first=normal.title.element().Shapes().GetAt(0).as<comp::CompositionSpriteShape>();
     auto twin=normal.title.copy().Shapes().GetAt(0).as<comp::CompositionSpriteShape>();
     if (first==twin || first.Geometry()!=twin.Geometry() || first.FillBrush()!=twin.FillBrush()) return 249;
@@ -218,7 +218,7 @@ int testCompositionNormal() {
         normal.message.element().Shapes().Size()!=0) return 252;
     if (normal.configure(L"",L"",false,false) || normal.element().Opacity()!=0) return 253;
 
-    return host.Children().Size()!=1?254:0;
+    return host.Children().Count()!=1?254:0;
 }
 int testMosaicEmoji() {
     using namespace taskbar_visual;
@@ -336,7 +336,7 @@ int testCompositionMosaic() {
     root.Children().InsertAtTop(mosaic.element());
     if (!mosaic.configure(L"深圳鬱龍 ABC",13,1,false,false) ||
         mosaic.element().Shapes().Size()<2 || mosaic.element().Size().y!=38 ||
-        mosaic.columns()==0 || host.Children().Size()!=1) return 235;
+        mosaic.columns()==0 || host.Children().Count()!=1) return 235;
     auto shape=mosaic.element().Shapes().GetAt(0);
     if (!mosaic.configure(L"深圳鬱龍 ABC",13,1,false,false) ||
         mosaic.element().Shapes().GetAt(0)!=shape) return 236;
@@ -346,7 +346,7 @@ int testCompositionMosaic() {
     root.Opacity(1);
     if (mosaic.configure(L"",13,1,false,false) || mosaic.element().Opacity()!=0) return 238;
 
-    return host.Children().Size()!=1?239:0;
+    return host.Children().Count()!=1?239:0;
 }
 int testTaskbarLifecycle(bool dots) {
     using namespace taskbar;
@@ -376,7 +376,7 @@ int testTaskbarLifecycle(bool dots) {
     if (!step() || state.root.Opacity()!=1 || track.origin()!=epoch ||
         (dots?state.screens[0]->dotIdentity()!=shape:state.screens[0]->titleData()!=data)) return 288;
     state.clear();state.clear();
-    if (state.root.Children().Size()) return 289;
+    if (state.root.Children().Count()) return 289;
     return step()?0:290;
 }
 int testTaskbarOccupancy() {
@@ -407,7 +407,6 @@ int testTaskbarOccupancy() {
     if (!send({value}) || state.visibleMask!=1 ||
         state.screens[1]->dotTrack().element().Opacity()!=0) return 363;
     if (send({{},{},dots}) || root.Opacity()!=0) return 364;
-    widgets.Visibility(Visibility::Collapsed);
     return 0;
 }
 int testTaskbarVertical() {

@@ -46,7 +46,11 @@ public:
                 taskbar_ipc::Frame const& frame) {
         if (std::none_of(frame.slots.begin(),frame.slots.end(),[](auto const& d){return !d.empty();})) {
             surfaces.clear();
-            probe.request({},false);
+            probe.request({},true);
+#ifdef TASKBAR_DIAGNOS
+            lastShown=lastCount=0;
+            logEvent(L"Taskbar desktop cleared");
+#endif
             return;
         }
         std::erase_if(surfaces,[&](auto const& entry) {

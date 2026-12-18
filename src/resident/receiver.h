@@ -1,6 +1,7 @@
 #pragma once
 #include "../launcher/arguments.h"
 #include <winrt/base.h>
+#include <algorithm>
 
 namespace resident {
 // Process all rendering outside the WM_COPYDATA call. A nested dispatch from
@@ -8,7 +9,7 @@ namespace resident {
 class Receiver {
     static constexpr UINT refresh=WM_APP+1;
     HWND hwnd{};
-    bool closing=false,scheduled=false;
+    bool closing=false,scheduled=false,polling=false;
     static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l) noexcept {
         if (msg==WM_NCCREATE) {
             auto p=reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams;
@@ -18,6 +19,8 @@ class Receiver {
         if (self && msg==WM_COPYDATA) {
             try {
                 if (self->closing || !self->text.receive(reinterpret_cast<COPYDATASTRUCT const*>(l))) return 0;
+                // The timer also covers a refresh consumed by a nested COM pump.
+                if (!self->polling) self->polling=SetTimer(h,1,100,nullptr)!=0;
                 if (!self->scheduled) self->scheduled=PostMessageW(h,refresh,0,0)!=FALSE;
                 return 1;
             } catch (...) {return 0;}
@@ -45,16 +48,27 @@ public:
         if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) winrt::throw_last_error();
         hwnd=CreateWindowExW(0,wc.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,this);
         winrt::check_bool(hwnd!=nullptr);
-        winrt::check_bool(SetTimer(hwnd,1,100,nullptr)!=0);
+        polling=SetTimer(hwnd,1,100,nullptr)!=0;
+        winrt::check_bool(polling);
     }
     template<class Tick> int pump(Tick tick) {
-        tick(*text.frame());
+        auto render=[&] {
+            auto snapshot=text.frame();
+            scheduled=false;
+            tick(*snapshot);
+            // Leave only the message window alive when the screen is clear.
+            if (snapshot==text.frame() && std::none_of(snapshot->slots.begin(),snapshot->slots.end(),
+                    [](auto const& d){return !d.empty();})) {
+                KillTimer(hwnd,1);
+                polling=false;
+            }
+        };
+        render();
         MSG msg{};
         int result;
         while ((result=GetMessageW(&msg,nullptr,0,0))>0) {
             if (msg.hwnd==hwnd && (msg.message==refresh || msg.message==WM_TIMER)) {
-                if (msg.message==refresh) scheduled=false;
-                if (!closing) tick(*text.frame());
+                if (!closing) render();
                 continue;
             }
             TranslateMessage(&msg);

@@ -118,7 +118,7 @@ struct DesktopSurface {
     void attach(Bar const& b,winrt::Windows::UI::Composition::Compositor const& compositor) {
         bar=b;
         child=createChild(b,this);
-        winrt::check_bool(owns(window(b)) && validOwner(b));
+        if (!owns(window(b)) || !validOwner(b)) throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE));
         constexpr GUID iid{0x29e691fa,0x4567,0x4dca,{0xb3,0x19,0xd0,0xf2,0x07,0xeb,0x68,0x07}};
         winrt::com_ptr<DesktopInterop> api;
         winrt::check_hresult(compositor.as<::IUnknown>()->QueryInterface(iid,api.put_void()));
@@ -129,7 +129,7 @@ struct DesktopSurface {
     }
     bool paint(Bar const& b,double scale,bool centered,std::vector<Section> measured,
                taskbar_ipc::Frame const& frame,bool light) {
-        winrt::check_bool(owns(window(b)) && validOwner(b));
+        if (!owns(window(b)) || !validOwner(b)) throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE));
         bar=b;
         layout.pending=std::move(measured);
         layout.first=firstRegion(b.index,centered);
@@ -137,7 +137,7 @@ struct DesktopSurface {
         root.Size({float(w/scale),float(h/scale)});
         root.Scale({float(scale),float(scale),1});
         const bool visible=layout.draw(root,light,frame);
-        winrt::check_bool(owns(window(b)));
+        if (!owns(window(b))) throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE));
         if (visible) updateClip(scale);
         RECT client{};
         GetClientRect(child,&client);
