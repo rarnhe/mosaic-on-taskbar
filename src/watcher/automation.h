@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <future>
 
 namespace watcher {
 // This client is used only in the MTA. Cache a whole taskbar in one cross-
@@ -17,6 +18,13 @@ public:
     Automation() {
         winrt::check_hresult(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,
             __uuidof(IUIAutomation),client.put_void()));
+#ifdef __IUIAutomation2_INTERFACE_DEFINED__
+        winrt::com_ptr<IUIAutomation2> timed;
+        if (SUCCEEDED(client->QueryInterface(__uuidof(IUIAutomation2),timed.put_void()))) {
+            timed->put_ConnectionTimeout(500);
+            timed->put_TransactionTimeout(500);
+        }
+#endif
         winrt::check_hresult(client->CreateTrueCondition(condition.put()));
         winrt::check_hresult(client->CreateCacheRequest(cache.put()));
         for (auto id:{UIA_BoundingRectanglePropertyId,UIA_ControlTypePropertyId,
@@ -69,7 +77,7 @@ struct Sample {
     taskbar::Controls controls;
     std::chrono::steady_clock::time_point taken;
 };
-class Probe {
+struct ProbeState {
     using Clock=std::chrono::steady_clock;
     std::mutex lock;
     std::condition_variable ready;
@@ -77,7 +85,7 @@ class Probe {
     std::vector<taskbar::Bar> pending;
     std::vector<Sample> samples;
     Clock::time_point next{};
-    std::thread worker;
+    std::promise<void> finished;
     void run() noexcept {
         try {winrt::init_apartment(winrt::apartment_type::multi_threaded);}
         catch (...) {return;}
@@ -99,6 +107,7 @@ class Probe {
                         auto time=Clock::now();
                         auto controls=api->read(bar);
                         std::lock_guard guard(lock);
+                        if (stopping || Clock::now()-time>std::chrono::milliseconds(900)) continue;
                         std::erase_if(samples,[&](auto const& s){return s.bar.window==bar.window;});
                         samples.push_back({bar,std::move(controls),time});
                     } catch (...) {api.reset();} // retry when Explorer has recovered
@@ -111,7 +120,7 @@ public:
     void request(std::vector<taskbar::Bar> const& bars,bool immediate) {
         auto now=Clock::now();
         if (!immediate && now<next) return;
-        if (!worker.joinable() && !bars.empty()) worker=std::thread([this]{run();});
+
         std::lock_guard guard(lock);
         std::erase_if(samples,[&](auto const& s){
             return now-s.taken>std::chrono::seconds(2) || std::none_of(bars.begin(),bars.end(),
@@ -133,11 +142,30 @@ public:
         }
         return false;
     }
+};
+class Probe {
+    std::shared_ptr<ProbeState> state=std::make_shared<ProbeState>();
+    std::thread worker;
+public:
+    void request(std::vector<taskbar::Bar> const& bars,bool immediate) {
+        if (!worker.joinable() && !bars.empty()) {
+            worker=std::thread([s=state] {
+                s->run();
+                s->finished.set_value();
+            });
+        }
+        state->request(bars,immediate);
+    }
+    bool refine(taskbar::Bar const& b,taskbar::Controls& c) {return state->refine(b,c);}
     ~Probe() {
         if (!worker.joinable()) return;
-        {std::lock_guard guard(lock);stopping=true;}
-        ready.notify_one();
-        worker.join();
+        {std::lock_guard guard(state->lock);state->stopping=true;}
+        state->ready.notify_one();
+        // Broken providers can ignore COM timeouts. The thread owns all of
+        // its state and cannot touch the GUI or publish after shutdown.
+        if (state->finished.get_future().wait_for(std::chrono::milliseconds(150))==std::future_status::ready)
+            worker.join();
+        else worker.detach();
     }
 };
 }

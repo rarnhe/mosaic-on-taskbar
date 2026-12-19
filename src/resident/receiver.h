@@ -67,7 +67,8 @@ public:
         MSG msg{};
         int result;
         while ((result=GetMessageW(&msg,nullptr,0,0))>0) {
-            if (msg.hwnd==hwnd && (msg.message==refresh || msg.message==WM_TIMER)) {
+            if ((!msg.hwnd && msg.message==WM_APP+72) ||
+                (msg.hwnd==hwnd && (msg.message==refresh || msg.message==WM_TIMER))) {
                 if (!closing) render();
                 continue;
             }

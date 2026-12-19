@@ -33,19 +33,23 @@ public:
     size_t columns() const {return raster?raster->data.size():0;}
     double period() const {return cachedScale>0?columns()*mosaic::pitch/cachedScale:0;}
     bool configure(std::wstring const& text,unsigned rows,double scale,bool up,bool square,
-                   winrt::Windows::UI::Color color={255,255,255,255},unsigned seed=0,bool light=false) {
+                   winrt::Windows::UI::Color color={255,255,255,255},unsigned seed=0,bool light=false,
+                   std::shared_ptr<const mosaic::Raster> prepared={},
+                   std::vector<DotLayer> const* layers=nullptr) {
         if (text.empty() || !rows || rows>32 || !std::isfinite(scale) || scale<=0) {
             visual.Opacity(0);
             return false;
         }
-        auto next=raster;
+        auto next=prepared?prepared:raster;
         if (!next || next->text!=text || next->rows!=rows || next->vertical!=up || next->square!=square)
             next=mosaic::rasterFor(text,rows,up,square);
         if (next->data.empty()) {visual.Opacity(0);return false;}
         if (next!=raster || cachedScale!=scale || cachedVertical!=up || cachedSeed!=seed || cachedLight!=light) {
             auto compositor=visual.Compositor();
             std::vector<comp::CompositionSpriteShape> shapes;
-            for (auto const& layer:dotLayers(*next,scale,up,seed,light)) {
+            std::vector<DotLayer> local;
+            if (!layers) {local=dotLayers(*next,scale,up,seed,light);layers=&local;}
+            for (auto const& layer:*layers) {
                 auto nextShape=compositor.CreateSpriteShape(compositionGeometry(compositor,layer.path));
                 auto fill=brush;
                 if (layer.color) fill=compositor.CreateColorBrush({255,

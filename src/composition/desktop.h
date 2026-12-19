@@ -8,25 +8,29 @@
 #include <memory>
 #include <winrt/Windows.UI.Composition.Desktop.h>
 namespace taskbar {
+using Prepared=std::map<unsigned,taskbar_visual::PreparedScene>;
+inline unsigned frameSeed(taskbar_ipc::Frame const& frame,unsigned slot) {
+    return mosaic::mix((static_cast<unsigned>(frame.epoch.time_since_epoch().count()) ^
+                        static_cast<unsigned>(frame.request))+slot);
+}
 struct RenderLayout {
     std::array<std::unique_ptr<taskbar_visual::Screen>,2> screens;
     std::vector<Section> pending;
     unsigned first=0,visibleMask=0;
     void clear() { screens={}; pending.clear(); first=visibleMask=0; }
     bool draw(winrt::Windows::UI::Composition::ContainerVisual const& root,bool light,
-              taskbar_ipc::Frame const& frame) {
-        const auto seed=static_cast<unsigned>(frame.epoch.time_since_epoch().count()) ^
-                        static_cast<unsigned>(frame.request);
+              taskbar_ipc::Frame const& frame,Prepared const* prepared=nullptr) {
         visibleMask=0;
         for (unsigned i=0;i<screens.size();++i) {
             auto& screen=screens[i];
             const auto& value=frame.at(first+i);
-            if (i>=pending.size() || value.empty() || pending[i].length<=0) {
+            if ((prepared && !prepared->contains(first+i)) || i>=pending.size() || value.empty() || pending[i].length<=0) {
                 if (screen) screen->hide();
                 continue;
             }
             if (!screen) screen=std::make_unique<taskbar_visual::Screen>(root);
-            if (screen->draw(pending[i],value,light,frame.epoch,mosaic::mix(seed+first+i)))
+            if (screen->draw(pending[i],value,light,frame.epoch,frameSeed(frame,first+i),
+                    prepared?&prepared->at(first+i):nullptr))
                 visibleMask|=1u<<i;
         }
         root.Opacity(visibleMask?1:0);
@@ -128,7 +132,7 @@ struct DesktopSurface {
         target.Root(root);
     }
     bool paint(Bar const& b,double scale,bool centered,std::vector<Section> measured,
-               taskbar_ipc::Frame const& frame,bool light) {
+               taskbar_ipc::Frame const& frame,bool light,Prepared const* prepared=nullptr) {
         if (!owns(window(b)) || !validOwner(b)) throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE));
         bar=b;
         layout.pending=std::move(measured);
@@ -136,7 +140,7 @@ struct DesktopSurface {
         const auto w=static_cast<int>(b.client.width),h=static_cast<int>(b.client.height);
         root.Size({float(w/scale),float(h/scale)});
         root.Scale({float(scale),float(scale),1});
-        const bool visible=layout.draw(root,light,frame);
+        const bool visible=layout.draw(root,light,frame,prepared);
         if (!owns(window(b))) throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE));
         if (visible) updateClip(scale);
         RECT client{};

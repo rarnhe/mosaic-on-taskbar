@@ -110,6 +110,24 @@ inline int test() {
             !PtInRegion(region,200,10) && PtInRegion(region,330,10) && !PtInRegion(region,430,10);
         DeleteObject(region);
         if (!clipped) return 503;
+        DWORD_PTR answer{};
+        if (!SendMessageTimeoutW(h,WM_NCHITTEST,0,0,SMTO_ABORTIFHUNG,500,&answer) ||
+            static_cast<LRESULT>(answer)!=HTTRANSPARENT) return 511;
+        if (!SendMessageTimeoutW(h,WM_MOUSEACTIVATE,0,0,SMTO_ABORTIFHUNG,500,&answer) ||
+            answer!=MA_NOACTIVATE) return 512;
+        auto hit=[&](int x) {
+            return ChildWindowFromPointEx(parent,{x,10},CWP_SKIPDISABLED|CWP_SKIPINVISIBLE|CWP_SKIPTRANSPARENT);
+        };
+        if (hit(30)!=parent || hit(200)!=FindWindowExW(parent,nullptr,L"Start",nullptr) ||
+            hit(430)!=FindWindowExW(parent,nullptr,L"TrayNotifyWnd",nullptr)) return 513;
+    }
+    winrt::handle signal{CreateEventW(nullptr,TRUE,FALSE,L"Local\\Mosaic.Test.Slow")};
+    if (!signal || sendSlots(app.id,{{Mode::mosaic,L"slow-fixture",L""}})!=SendResult::accepted ||
+        !until([&]{return WaitForSingleObject(signal.get(),0)==WAIT_OBJECT_0;})) return 514;
+    for (auto h:bars) {
+        DWORD_PTR reply{};
+        if (!SendMessageTimeoutW(surface(h),WM_NCHITTEST,0,0,SMTO_ABORTIFHUNG,300,&reply) ||
+            static_cast<LRESULT>(reply)!=HTTRANSPARENT) return 515;
     }
     if (sendSlots(app.id,{{},{},{Mode::mosaic,L"B",L""}})!=SendResult::accepted ||
         !until([&]{return !IsWindowVisible(surface(bars[0])) && IsWindowVisible(surface(bars[1])) &&

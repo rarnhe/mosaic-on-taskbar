@@ -1,6 +1,6 @@
 #pragma once
 #include "track.h"
-#include "normal.h"
+#include "scene.h"
 #include "mosaic.h"
 #include "../taskbar/region.h"
 
@@ -30,7 +30,7 @@ public:
     auto titleData() const {return title.data();}
     auto dotIdentity() const {return dots.identity();}
     bool draw(taskbar::Section const& area,taskbar_ipc::Display const& value,
-              bool light,Clock::time_point epoch,unsigned seed=1) {
+              bool light,Clock::time_point epoch,unsigned seed=1,PreparedScene const* p=nullptr) {
         auto box=layout::flow(area.box(),area.vertical);
         const bool up=area.vertical;
         if (value.mode==taskbar_ipc::Mode::mosaic) {
@@ -38,7 +38,8 @@ public:
             const unsigned rows=area.rows(),count=area.columns();
             using Color=winrt::Windows::UI::Color;
             const auto foreground=light?Color{255,0,0,0}:Color{255,255,255,255};
-            if (!rows || !count || !dots.configure(value.title,rows,area.scale,up,false,foreground,seed,light)) {
+            if (!rows || !count || !dots.configure(value.title,rows,area.scale,up,false,foreground,seed,light,
+                    p?p->dots:nullptr,p?&p->layers:nullptr)) {
                 mosaicTrack.hide();return false;
             }
             if (oldDots!=dots.identity()) {mosaicTrack.bind(dots.element(),dots.copy());oldDots=dots.identity();}
@@ -53,8 +54,8 @@ public:
         if (value.mode!=taskbar_ipc::Mode::normal) {
             first.hide();second.hide();return false;
         }
-        title.configure(value.title,true,light,up,false);
-        message.configure(value.message,false,light,up,false);
+        title.configure(value.title,true,light,up,false,p?p->title:nullptr);
+        message.configure(value.message,false,light,up,false,p?p->message:nullptr);
         const auto a=up?title.width():title.height(),b=up?message.width():message.height();
         if (a+b>box.height || a+b<=0) {first.hide();second.hide();return false;}
         box.y+=(box.height-a-b)/2;

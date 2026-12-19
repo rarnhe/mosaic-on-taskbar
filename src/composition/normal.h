@@ -59,11 +59,11 @@ public:
         visual.Opacity(0);visual.Shapes().Clear();visual.Size({0,0});
         raster.reset();layers.clear();
     }
-    void configure(std::wstring_view text,bool title,bool light,bool up,bool mixed) {
+    void configure(std::wstring_view text,bool title,bool light,bool up,bool mixed,std::shared_ptr<const NormalRaster> prepared={}) {
         if (text.empty()) {if (raster) clear();return;}
         if (brush.Color()!=textColor(title,light)) brush.Color(textColor(title,light));
         if (raster && raster->text==text && raster->title==title && raster->up==up && raster->mixed==mixed) return;
-        auto next=normalRaster(text,title,up,mixed);
+        auto next=prepared?prepared:normalRaster(text,title,up,mixed);
         auto compositor=visual.Compositor();
         std::vector<Layer> nextLayers;
         // Keep plain text batched into one shape. Color outlines are appended

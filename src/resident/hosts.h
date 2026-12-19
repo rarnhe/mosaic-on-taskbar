@@ -1,5 +1,6 @@
 #pragma once
 #include "receiver.h"
+#include "preparation.h"
 #include "../composition/desktop.h"
 #include "../composition/dispatcher.h"
 #include "../watcher/automation.h"
@@ -34,6 +35,7 @@ inline void logTree(taskbar::Bar const& b,HWND child) {
 
 class Hosts {
     watcher::Probe probe;
+    Preparation preparation;
     winrt::Windows::UI::Composition::Compositor compositor;
     std::map<uintptr_t,std::unique_ptr<taskbar::DesktopSurface>> surfaces;
     uint64_t lastRequest=0;
@@ -45,6 +47,7 @@ public:
     void update(std::vector<taskbar::Bar> const& bars,bool centered,bool light,
                 taskbar_ipc::Frame const& frame) {
         if (std::none_of(frame.slots.begin(),frame.slots.end(),[](auto const& d){return !d.empty();})) {
+            preparation.submit({});
             surfaces.clear();
             probe.request({},true);
 #ifdef TASKBAR_DIAGNOS
@@ -64,6 +67,19 @@ public:
         });
         probe.request(bars,changed || lastRequest!=frame.request);
         lastRequest=frame.request;
+        Scenes batch;
+        for (auto const& b:bars) {
+            const auto scale=(std::max)(1.,GetDpiForWindow(taskbar::window(b))/96.);
+            auto rows=mosaic::gridRows((std::min)(b.client.width,b.client.height));
+            for (unsigned i=0;i<(centered?2u:1u);++i) {
+                auto slot=taskbar::firstRegion(b.index,centered)+i;
+                auto const& d=frame.at(slot);
+                if (!d.empty()) batch.emplace(slot,taskbar_visual::Scene{d,rows,taskbar::frameSeed(frame,slot),
+                    scale,b.client.height>b.client.width,light});
+            }
+        }
+        auto prepared=preparation.submit(std::move(batch));
+        if (!prepared && surfaces.empty()) return;
         size_t shown=0;
         for (auto const& b:bars) try {
             if (!surfaces.contains(b.window)) {
@@ -80,7 +96,13 @@ public:
             auto scale=GetDpiForWindow(taskbar::window(b))/96.;
             if (scale<=0) scale=1;
             auto sections=taskbar::nativeSections(b,scale,centered,controls);
-            if (surface.paint(b,scale,centered,std::move(sections),frame,light)) ++shown;
+            if (!prepared) {
+                // Keep the old frame only while its geometry and assignment remain safe.
+                if (surface.bar.sameLayout(b) && surface.layout.pending==sections &&
+                    surface.layout.first==taskbar::firstRegion(b.index,centered)) continue;
+                sections.clear();
+            }
+            if (surface.paint(b,scale,centered,std::move(sections),frame,light,prepared.get())) ++shown;
 #ifdef TASKBAR_DIAGNOS
             auto status=L"Taskbar desktop hwnd="+std::to_wstring(b.window)+
                 L" layout="+(refined?L"uia":L"native")+
