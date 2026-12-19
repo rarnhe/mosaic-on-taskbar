@@ -61,6 +61,10 @@ int main(int argc, char** argv) {
     }
     if (scenario=="mixed") {
         using namespace taskbar;
+        for (Box edge:std::vector<Box>{{0,-46,1920,48},{0,1078,1920,48},{-46,0,48,1080},{1918,0,48,1080}}) {
+            if (!concealedEdge(edge,{0,0,1920,1080})) return 151;
+        }
+        if (concealedEdge({0,1032,1920,48},{0,0,1920,1080})) return 152;
         const Section low{0,0,84,48,1,false},high{0,0,88,48,1.5,true};
         if (low.rows()!=13 || high.rows()!=21 || low.columns()!=28 || high.columns()!=44) return 100;
         if (high.box().height!=88 || high.box().width!=48) return 101;

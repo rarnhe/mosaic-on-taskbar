@@ -25,7 +25,7 @@ inline std::optional<Bar> readBar(HWND hwnd,DWORD owner,bool primary) {
     OffsetRect(&r,origin.x,origin.y);
     b.client=pixels(r);
     if (!layout::validSize(b.client.width,b.client.height)) return {};
-    b.monitor=reinterpret_cast<uintptr_t>(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONULL));
+    b.monitor=reinterpret_cast<uintptr_t>(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST));
     if (!b.monitor) return {};
     auto child=[&](const wchar_t* cls,layout::Box& box) -> uintptr_t {
         auto h=FindWindowExW(hwnd,nullptr,cls,nullptr);
@@ -55,6 +55,7 @@ inline std::vector<Bar> nativeBars() {
             MONITORINFO info{};info.cbSize=sizeof(info);
             if (!GetMonitorInfoW(reinterpret_cast<HMONITOR>(b->monitor),&info)) continue;
             monitors.push_back(pixels(info.rcMonitor));
+            b->concealed=concealedEdge(b->client,monitors.back());
             bars.push_back(*b);
         }
     }

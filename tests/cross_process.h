@@ -133,6 +133,11 @@ inline int test() {
         !until([&]{return !IsWindowVisible(surface(bars[0])) && IsWindowVisible(surface(bars[1])) &&
             !IsWindowVisible(surface(bars[2]));})) return 504;
     auto old=surface(bars[1]);
+    ShowWindow(bars[1],SW_HIDE);
+    if (!until([&]{return !surface(bars[1]);})) return 516;
+    ShowWindow(bars[1],SW_SHOWNOACTIVATE);
+    if (!until([&]{return IsWindowVisible(surface(bars[1]));})) return 517;
+    old=surface(bars[1]);
     DestroyWindow(bars[1]);
     bars[1]=makeBar(1);
     if (!until([&]{return !IsWindow(old) && IsWindowVisible(surface(bars[1]));})) return 505;

@@ -92,6 +92,16 @@ int testNativeDesktop() {
     if (!s.paint(s.bar,1,true,measured.pending,data,false) || s.layout.pending!=measured.pending ||
         s.layout.screens[1]->dotIdentity()!=id) return 405;
     if (s.paint(s.bar,1,true,{},data,false) || s.layout.visibleMask) return 406;
+    for (double dpi:{1.,1.25,1.5,2.,1.}) {
+        auto bar=s.bar;
+        bar.client.height=48*dpi;
+        auto areas=nativeSections(bar,dpi,true,{{-1200,1032,45,48}});
+        if (areas.size()!=2 || !s.paint(bar,dpi,true,areas,data,false) ||
+            s.root.Scale().x!=float(dpi) || s.layout.pending[0].rows()!=mosaic::gridRows(48*dpi)) return 421;
+    }
+    if (!watcher::obstacle(L"WidgetsButton",UIA_CustomControlTypeId) ||
+        watcher::obstacle(L"RootGrid",UIA_ButtonControlTypeId) ||
+        !watcher::obstacle(L"",UIA_CheckBoxControlTypeId)) return 422;
     auto left=nativeSections(s.bar,1,false,{{-1920,1032,45,48},{-1875,1032,200,48}});
     if (left.size()!=1 || left.front().along!=245) return 407;
     return 0;

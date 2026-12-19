@@ -4,6 +4,7 @@
 #include <algorithm>
 
 namespace resident {
+inline thread_local bool needsTicks=false;
 // Process all rendering outside the WM_COPYDATA call. A nested dispatch from
 // COM or a child-window operation cannot re-enter the renderer.
 class Receiver {
@@ -55,7 +56,9 @@ public:
         auto render=[&] {
             auto snapshot=text.frame();
             scheduled=false;
+            needsTicks=false;
             tick(*snapshot);
+            if (polling) SetTimer(hwnd,1,needsTicks?100:1200,nullptr);
             // Leave only the message window alive when the screen is clear.
             if (snapshot==text.frame() && std::none_of(snapshot->slots.begin(),snapshot->slots.end(),
                     [](auto const& d){return !d.empty();})) {
@@ -67,7 +70,11 @@ public:
         MSG msg{};
         int result;
         while ((result=GetMessageW(&msg,nullptr,0,0))>0) {
-            if ((!msg.hwnd && msg.message==WM_APP+72) ||
+            if (!msg.hwnd && msg.message==WM_APP+73) {
+                if (polling) SetTimer(hwnd,1,40,nullptr);
+                continue;
+            }
+            if ((!msg.hwnd && msg.message==WM_APP+72 && polling) ||
                 (msg.hwnd==hwnd && (msg.message==refresh || msg.message==WM_TIMER))) {
                 if (!closing) render();
                 continue;

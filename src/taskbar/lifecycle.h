@@ -9,6 +9,7 @@ struct Bar {
     unsigned index=0,thread=0,process=0;
     uintptr_t startWindow=0,bridge=0;
     layout::Box startRect{};
+    bool concealed=false;
     bool sameOwner(const Bar& other) const {
         return window==other.window && monitor==other.monitor && process==other.process &&
             thread==other.thread && primary==other.primary;
@@ -16,7 +17,7 @@ struct Bar {
     // Reordering monitors changes only the slot index. Stale UIA measurements
     // must not follow a recycled HWND, a new bridge or a moving Start button.
     bool sameLayout(const Bar& other) const {
-        return sameOwner(other) && client==other.client && startWindow==other.startWindow &&
+        return sameOwner(other) && concealed==other.concealed && client==other.client && startWindow==other.startWindow &&
             startRect==other.startRect && bridge==other.bridge;
     }
 };
@@ -26,6 +27,10 @@ inline bool centerInside(layout::Box r,layout::Box box) {
         x>=box.x && x<box.x+box.width && y>=box.y && y<box.y+box.height;
 }
 
+inline bool concealedEdge(layout::Box bar,layout::Box monitor) {
+    auto visible=layout::intersect(bar,monitor);
+    return !visible || (bar.width>bar.height?visible->height:visible->width)<=3;
+}
 struct Controls {
     layout::Box start{},list{};
     std::vector<layout::Box> occupied;
@@ -37,7 +42,7 @@ struct Controls {
 // accessible buttons in that case, and the reflected group while centering.
 inline std::vector<Section> nativeSections(Bar const& b,double scale,bool centered,
                                           Controls const& controls) {
-    if (!layout::positive(scale)) return {};
+    if (b.concealed || !layout::positive(scale)) return {};
     const bool up=b.client.height>b.client.width;
     auto local=[&](layout::Box r){return fromScreen(r,b.client.x,b.client.y,scale);};
     auto box=local(b.client);

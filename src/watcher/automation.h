@@ -10,13 +10,29 @@
 namespace watcher {
 // This client is used only in the MTA. Cache a whole taskbar in one cross-
 // process query; never fetch names, window titles or the displayed text.
+inline bool obstacle(std::wstring_view id,CONTROLTYPEID type) {
+    if (id==L"RootGrid" || id==L"TaskbarFrameRepeater" || id==L"TaskbarFrame") return false;
+    for (auto known:{L"TaskListButton",L"TaskListLabeledButton",L"SearchBox",L"SearchButton",
+         L"SearchBoxButton",L"TaskViewButton",L"WidgetsButton",L"AugmentedEntryPointButton",
+         L"ExperienceToggleButton",L"TaskbarOverflowButton",L"CopilotButton",L"SystemTrayFrame",
+         L"SystemTrayFrameGrid",L"ClockButton",L"ShowDesktopButton"})
+        if (id==known) return true;
+    return type==UIA_ButtonControlTypeId || type==UIA_EditControlTypeId ||
+        type==UIA_ListItemControlTypeId || type==UIA_TabItemControlTypeId ||
+        type==UIA_MenuItemControlTypeId || type==UIA_SplitButtonControlTypeId ||
+        type==UIA_CheckBoxControlTypeId || type==UIA_HyperlinkControlTypeId;
+}
 class Automation {
     winrt::com_ptr<IUIAutomation> client;
     winrt::com_ptr<IUIAutomationCondition> condition;
     winrt::com_ptr<IUIAutomationCacheRequest> cache;
 public:
     Automation() {
-        winrt::check_hresult(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,
+#ifdef __IUIAutomation2_INTERFACE_DEFINED__
+        constexpr CLSID automation8{0xe22ad333,0xb25f,0x460c,{0x83,0xd0,0x05,0x81,0x10,0x73,0x95,0xc9}};
+        CoCreateInstance(automation8,nullptr,CLSCTX_INPROC_SERVER,__uuidof(IUIAutomation),client.put_void());
+#endif
+        if (!client) winrt::check_hresult(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,
             __uuidof(IUIAutomation),client.put_void()));
 #ifdef __IUIAutomation2_INTERFACE_DEFINED__
         winrt::com_ptr<IUIAutomation2> timed;
@@ -55,15 +71,11 @@ public:
             BSTR name{};
             item->get_CachedAutomationId(&name);
             std::wstring_view id(name?name:L"");
-            const bool start=id==L"StartButton";
-            const bool task=id==L"TaskListButton" || id==L"TaskListLabeledButton";
-            const bool known=task || id==L"SearchBox" || id==L"SearchButton" ||
-                id==L"TaskViewButton" || id==L"WidgetsButton" || id==L"SystemTrayFrame";
+            const bool start=id==L"StartButton" || id==L"StartMenuButton";
+            const bool known=obstacle(id,type);
             SysFreeString(name);
             if (start) result.start=r;
-            else if (known || type==UIA_ButtonControlTypeId || type==UIA_EditControlTypeId ||
-                     type==UIA_ListItemControlTypeId || type==UIA_TabItemControlTypeId ||
-                     type==UIA_MenuItemControlTypeId || type==UIA_SplitButtonControlTypeId) {
+            else if (known) {
                 result.occupied.push_back(r);
                 result.hasButtons=true;
             }
@@ -101,7 +113,7 @@ struct ProbeState {
                 }
                 for (auto const& bar:bars) {
                     {std::lock_guard guard(lock);if (stopping) break;}
-                    if (!taskbar::validOwner(bar)) continue;
+                    if (bar.concealed || !taskbar::validOwner(bar)) continue;
                     try {
                         if (!api) api=std::make_unique<Automation>();
                         auto time=Clock::now();
@@ -123,7 +135,7 @@ public:
 
         std::lock_guard guard(lock);
         std::erase_if(samples,[&](auto const& s){
-            return now-s.taken>std::chrono::seconds(2) || std::none_of(bars.begin(),bars.end(),
+            return now-s.taken>std::chrono::seconds(3) || std::none_of(bars.begin(),bars.end(),
                 [&](auto const& b){return b.sameLayout(s.bar);});
         });
         pending=bars;
@@ -133,7 +145,7 @@ public:
     bool refine(taskbar::Bar const& bar,taskbar::Controls& controls) {
         std::lock_guard guard(lock);
         for (auto const& sample:samples) {
-            if (!sample.bar.sameLayout(bar) || Clock::now()-sample.taken>std::chrono::seconds(2)) continue;
+            if (!sample.bar.sameLayout(bar) || Clock::now()-sample.taken>std::chrono::seconds(3)) continue;
             auto const& measured=sample.controls;
             controls.start=measured.start;
             controls.occupied.insert(controls.occupied.end(),measured.occupied.begin(),measured.occupied.end());
