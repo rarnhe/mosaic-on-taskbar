@@ -109,6 +109,15 @@ jobs:
         if: always()
         run: |
           @('# MosaicTaskbar — modular and generated test report','', 'Generated sources: ${{ steps.generate.outcome }}','MSVC root build: ${{ steps.build.outcome }}','MSVC root CTest: ${{ steps.test.outcome }}','MSVC modular build: ${{ steps.modular_build.outcome }}','MSVC modular CTest: ${{ steps.modular_test.outcome }}','MinGW GCC root build and CTest: ${{ steps.gcc_root.outcome }}','MinGW GCC modular build and CTest: ${{ steps.gcc_modular.outcome }}','Security diagnostic self-test: ${{ steps.security.outcome }}','Standalone GUI apps tested by each CTest suite: MosaicTaskbar.exe, MosaicTaskbarDiagnos.exe','Build artifact integrity: ${{ steps.copy.outcome }}','Source: ${{ github.event.pull_request.head.sha }}','Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}','Live Explorer visual test: not performed') | Set-Content test_report.md
+          $log = 'out/build/x64-release/Testing/Temporary/LastTest.log'
+          if (Test-Path $log) {
+            $metrics = @(Get-Content $log | Where-Object { $_ -match '^\{"ProcessId":|^Scene pair cold_us=' })
+            if ($metrics.Count) {
+              @('', '## Synthetic scene benchmark (MSVC Release)', '', 'One process sample, no live Explorer. GPU engine sum excludes DWM. Null means unavailable.', '', '~~~text') | Add-Content test_report.md
+              $metrics | Select-Object -Last 2 | Add-Content test_report.md
+              '~~~' | Add-Content test_report.md
+            }
+          }
           Get-Content test_report.md >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v5
         if: always()
