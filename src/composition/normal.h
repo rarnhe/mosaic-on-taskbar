@@ -1,7 +1,7 @@
 #pragma once
 #include "../geometry/outline.h"
 #include "../interface/transport.h"
-#include <memory>
+#include "../geometry/cache.h"
 
 namespace taskbar_visual {
 struct NormalRaster {
@@ -10,15 +10,14 @@ struct NormalRaster {
     outline::Plan plan;
 };
 inline std::shared_ptr<const NormalRaster> normalRaster(std::wstring_view text,bool title,bool up,bool mixed) {
-    // Separate title/message slots; share the immutable native outline across
-    // intervals on this dispatcher. Composition objects stay per compositor.
-    static thread_local std::weak_ptr<const NormalRaster> last[2];
-    auto& slot=last[title?0:1];
-    auto raster=slot.lock();
-    if (!raster || raster->text!=text || raster->up!=up || raster->mixed!=mixed) {
+    auto& cache=glyphs::Cache<NormalRaster>::current();
+    auto raster=cache.find([&](auto const& v) {
+        return v.text==text && v.title==title && v.up==up && v.mixed==mixed;
+    });
+    if (!raster) {
         raster=std::make_shared<NormalRaster>(NormalRaster{std::wstring(text),title,up,mixed,
             outline::build(text,title,up,mixed)});
-        slot=raster;
+        cache.remember(raster);
     }
     return raster;
 }
@@ -59,11 +58,11 @@ public:
         visual.Opacity(0);visual.Shapes().Clear();visual.Size({0,0});
         raster.reset();layers.clear();
     }
-    void configure(std::wstring_view text,bool title,bool light,bool up,bool mixed) {
+    void configure(std::wstring_view text,bool title,bool light,bool up,bool mixed,std::shared_ptr<const NormalRaster> prepared={}) {
         if (text.empty()) {if (raster) clear();return;}
         if (brush.Color()!=textColor(title,light)) brush.Color(textColor(title,light));
         if (raster && raster->text==text && raster->title==title && raster->up==up && raster->mixed==mixed) return;
-        auto next=normalRaster(text,title,up,mixed);
+        auto next=prepared?prepared:normalRaster(text,title,up,mixed);
         auto compositor=visual.Compositor();
         std::vector<Layer> nextLayers;
         // Keep plain text batched into one shape. Color outlines are appended

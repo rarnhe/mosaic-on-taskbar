@@ -1,142 +1,78 @@
 #pragma once
-#include "match.h"
-#include <map>
-#include <memory>
-#include <mutex>
-#include <string_view>
+#include "region.h"
 
 namespace taskbar {
-// Only plain window data and opaque leases cross dispatcher boundaries.
-// A window survives a template unload, visibility change or missing geometry.
-struct TaskbarState {
-    Bar bar;
-    std::weak_ptr<int> observer;
-    unsigned strength=0;
-    const wchar_t* source=L"none";
+struct Bar {
+    uintptr_t window=0,monitor=0;
+    layout::Box client{};
+    bool primary=false;
+    unsigned index=0,thread=0,process=0;
+    uintptr_t startWindow=0,bridge=0;
+    layout::Box startRect{};
+    bool concealed=false;
+    bool sameOwner(const Bar& other) const {
+        return window==other.window && monitor==other.monitor && process==other.process &&
+            thread==other.thread && primary==other.primary;
+    }
+    // Reordering monitors changes only the slot index. Stale UIA measurements
+    // must not follow a recycled HWND, a new bridge or a moving Start button.
+    bool sameLayout(const Bar& other) const {
+        return sameOwner(other) && concealed==other.concealed && client==other.client && startWindow==other.startWindow &&
+            startRect==other.startRect && bridge==other.bridge;
+    }
 };
-struct Assignment {
-    Match identity;
-    unsigned count=0;
-    const wchar_t* source=L"none";
-};
-class Lifecycle {
-    std::mutex mutex;
-    std::map<uintptr_t,TaskbarState> windows;
-    using Clock=std::chrono::steady_clock;
-    Clock::time_point sampled{};
-    std::vector<NativeStart> starts;
-    std::map<uintptr_t,std::vector<layout::Box>> buttons;
+inline bool centerInside(layout::Box r,layout::Box box) {
+    const double x=r.x+r.width/2,y=r.y+r.height/2;
+    return layout::validSize(r.width,r.height) &&
+        x>=box.x && x<box.x+box.width && y>=box.y && y<box.y+box.height;
+}
 
-    static void detach(TaskbarState& s) {
-        s.observer.reset();
-        s.strength=0;
-        s.source=L"none";
-    }
-public:
-    const Clock::time_point started=Clock::now();
-    std::vector<Bar> missing(unsigned thread) {
-        std::lock_guard lock(mutex);
-        std::vector<Bar> result;
-        for (auto const& entry:windows) {
-            auto const& s=entry.second;
-            if (s.bar.active && s.bar.thread==thread && s.observer.expired())
-                result.push_back(s.bar);
-        }
-        return result;
-    }
-    std::optional<layout::Box> sampledStart(Bar const& bar,std::vector<layout::Box>& controls) {
-        std::lock_guard lock(mutex);
-        if (Clock::now()-sampled<std::chrono::seconds(3))
-            for (auto const& item:starts)
-                if (sameBar(item.bar,bar) && sameRect(item.bar.client,bar.client,1) &&
-                    item.bar.bridge==bar.bridge && item.bar.startWindow==bar.startWindow &&
-                    (!bar.startWindow || sameRect(item.bar.startRect,bar.startRect,2))) {
-                    auto it=buttons.find(bar.window);
-                    if (it!=buttons.end()) controls.insert(controls.end(),it->second.begin(),it->second.end());
-                    return item.screen;
-                }
-        return {};
-    }
-    void publishStarts(std::vector<NativeStart> snapshot,
-                       std::map<uintptr_t,std::vector<layout::Box>> obstacles={}) {
-        std::lock_guard lock(mutex);
-        buttons=std::move(obstacles);
-        starts=std::move(snapshot);
-        sampled=Clock::now();
-    }
-    // Called by the native receiver even when no XAML targets are loaded.
-    void refresh(std::vector<Bar> const& snapshot) {
-        std::lock_guard lock(mutex);
-        std::erase_if(windows,[&](auto const& entry) {
-            return std::none_of(snapshot.begin(),snapshot.end(),[&](auto const& b){
-                return b.window==entry.first;
-            });
-        });
-        for (auto const& b:snapshot) {
-            auto& s=windows[b.window];
-            if (!sameBar(s.bar,b) || s.bar.thread!=b.thread || !b.active ||
-                (s.bar.bridge && s.bar.bridge!=b.bridge)) detach(s);
-            s.bar=b;
-        }
-    }
-    Assignment bind(std::shared_ptr<int> const& token,Evidence const& e,unsigned thread) {
-        std::lock_guard lock(mutex);
-        std::vector<Bar> bars;
-        TaskbarState* current=nullptr;
-        for (auto& [id,s]:windows) {
-            if (!s.bar.active) continue;
-            auto b=s.bar;
-            b.sameThread=thread && b.thread==thread;
-            bars.push_back(b);
-            if (s.observer.lock()==token) current=&s;
-        }
-        Assignment out;
-        out.count=static_cast<unsigned>(bars.size());
-        auto& match=out.identity;
-        // Never let a stale snapshot redirect a known Island to another bar.
-        if (e.window && std::none_of(bars.begin(),bars.end(),[&](auto const& b){return b.window==e.window;})) {
-            if (current) detach(*current);
-            match.method=L"waiting-for-island-hwnd";
-            return out;
-        }
-        if (!e.window) {
-            if (!match.bar && current && current->strength>=4)
-                match={current->bar,L"cached"};
-            if (!match.bar) match=nativeStartMatch(bars,e,starts,true);
-            if (!match.bar && Clock::now()-sampled<std::chrono::seconds(2))
-                match=nativeStartMatch(bars,e,starts);
-        }
-        if (!match.bar) match=identify(bars,e,current?std::optional<Bar>{current->bar}:std::nullopt);
-        // A single taskbar can host a clipped Grid with no size match.
-        if (!match.bar && bars.size()==1 && !match.votes && !e.window)
-            match={bars.front(),L"single-window"};
-        if (!match.bar) return out;
-        auto& target=windows.at(match.bar->window);
-        const std::wstring_view method=match.method;
-        const unsigned strength=(method==L"island-hwnd" || method==L"bridge-hwnd")?6u:
-                                (method==L"native-start" || method==L"start-hwnd")?4u:method==L"physical-center"?3u:
-                                2u;
-        if (current!=&target) {
-            if (!target.observer.expired() && target.strength>=strength) {
-                if (current && strength<6) {
-                    out.identity={current->bar,L"cached"};
-                    out.source=current->source;
-                    return out;
-                }
-                if (current) detach(*current);
-                match={{},L"already-bound"};
-                return out;
-            }
-            if (current) detach(*current);
-            target.observer=token;
-            target.strength=strength;
-            target.source=match.method;
-        } else if (method!=L"cached" && strength>target.strength) {
-            target.strength=strength;
-            target.source=match.method;
-        }
-        out.source=target.source;
-        return out;
-    }
+inline bool concealedEdge(layout::Box bar,layout::Box monitor) {
+    auto visible=layout::intersect(bar,monitor);
+    return !visible || (bar.width>bar.height?visible->height:visible->width)<=3;
+}
+struct Controls {
+    layout::Box start{},list{};
+    std::vector<layout::Box> occupied;
+    bool hasButtons=false;
 };
+
+// Project physical boundaries into the child's DIPs. On secondary taskbars
+// a legacy task list can span the entire remaining width. Use individual
+// accessible buttons in that case, and the reflected group while centering.
+inline std::vector<Section> nativeSections(Bar const& b,double scale,bool centered,
+                                          Controls const& controls) {
+    if (b.concealed || !layout::positive(scale)) return {};
+    const bool up=b.client.height>b.client.width;
+    auto local=[&](layout::Box r){return fromScreen(r,b.client.x,b.client.y,scale);};
+    auto box=local(b.client);
+    auto flow=layout::flow(box,up);
+    auto start=centerInside(controls.start,b.client)?controls.start:b.startRect;
+    const bool hasStart=centerInside(start,b.client);
+    auto head=layout::flow(local(start),up);
+    const bool hasList=centerInside(controls.list,b.client);
+    auto list=layout::flow(local(controls.list),up);
+    const bool placeholder=hasList && list.x+list.width>=flow.width-1 && list.width>flow.width/2;
+    if (centered && hasStart && head.x<1) return {}; // not arranged yet
+    std::vector<layout::Box> group;
+    std::optional<layout::Box> leading;
+    if (hasStart) {
+        leading=local(start);
+        const double end=centered?(std::max)(head.x+head.width,flow.width-head.x):head.x+head.width;
+        group.push_back(layout::flow({head.x,0,end-head.x,flow.height},up));
+    }
+    if (hasList && !(placeholder && (controls.hasButtons || (centered && hasStart))))
+        group.push_back(local(controls.list));
+    // Without either native anchor, wait for a reliable control snapshot.
+    if (group.empty() && !controls.hasButtons) return {};
+    auto occupied=group;
+    for (auto r:controls.occupied) if (centerInside(r,b.client)) occupied.push_back(local(r));
+    auto space=subtract(box,occupied,up);
+    std::vector<Section> result;
+    for (auto gap:slotsFor(space,flow,group,up,centered,leading)) {
+        auto left=std::ceil(gap.first*scale-1e-6),right=std::floor(gap.last*scale+1e-6);
+        result.push_back({left/scale,0,(std::max)(0.,right-left)/scale,flow.height,scale,up});
+    }
+    return result;
+}
 }

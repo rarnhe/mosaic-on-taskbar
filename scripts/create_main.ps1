@@ -47,31 +47,12 @@ function Compare-Or-Write([string]$Name, [string]$Value) {
     }
 }
 
-# The generated header has an explicit, deterministic module order.
-$headers = @(
-    'bridge/identity.h',
-    'interface/transport.h',
-    'launcher/arguments.h',
-    'diagnostics/diagnostics.h',
-    'diagnostics/async_log.h',
-    'watcher/layout_policy.h',
-    'watcher/measurement.h',
-    'composition/desktop.h',
-    'bridge/runtime.h'
-)
-$headerBody = [string]::Join($lf, @($headers | ForEach-Object {
-    $body = Expand-File (Join-Path $sourceRoot $_) $true
-    if ($_ -like 'diagnostics/*') { "#ifdef TASKBAR_DIAGNOS" + $lf + $body + $lf + "#endif" }
-    else { $body }
- }))
-$header = "#pragma once" + $lf + "// GENERATED from src by scripts/create_main.bat; do not edit manually." + $lf + $headerBody
-$launcher = Expand-File (Join-Path $sourceRoot 'launcher/launcher.cpp') $false
-$bridge = Expand-File (Join-Path $sourceRoot 'bridge/bridge.cpp') $false
+# Expand from the same entry point used in the modular build. Preserve
+# conditional includes so diagnostics are compiled only in the diagnostic EXE.
+$header = "#pragma once" + $lf + "// GENERATED from src by scripts/create_main.bat" + $lf +
+    (Expand-File (Join-Path $sourceRoot 'resident/hosts.h') $true)
 $cpp = '#include "main.h"' + $lf +
-    '// GENERATED from src by scripts/create_main.bat; do not edit manually.' + $lf +
-    '#if (defined(TASKBAR_BUILD_LAUNCHER) + defined(TASKBAR_BUILD_DLL)) != 1' + $lf +
-    '#error Select exactly one MosaicTaskbar entry point' + $lf +
-    '#elif defined(TASKBAR_BUILD_LAUNCHER)' + $lf + $launcher + $lf +
-    '#elif defined(TASKBAR_BUILD_DLL)' + $lf + $bridge + $lf + '#endif' + $lf
+    '// GENERATED from src by scripts/create_main.bat' + $lf +
+    (Expand-File (Join-Path $sourceRoot 'launcher/launcher.cpp') $false)
 Compare-Or-Write 'main.h' $header
 Compare-Or-Write 'main.cpp' $cpp

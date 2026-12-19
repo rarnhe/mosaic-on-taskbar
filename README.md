@@ -4,12 +4,12 @@
 
 ## 选择版本
 
-| 用途 | 启动程序 | 同目录动态库 | 文件日志 |
-|---|---|---|---|
-| 日常使用 | `MosaicTaskbar.exe` | `MosaicTaskbar.dll` | 不创建或写入诊断文件 |
-| 排查问题 | `MosaicTaskbarDiagnos.exe` | `MosaicTaskbarDiagnos.dll` | `Taskbar.log`，观察到宿主后还会写入 `TaskbarTree.txt` |
+| 用途 | 单文件程序 | 诊断 |
+|---|---|---|
+| 日常使用 | `MosaicTaskbar.exe` | 不创建或写入诊断文件 |
+| 排查问题 | `MosaicTaskbarDiagnos.exe` | 同目录 `Taskbar.log` 和原生窗口快照 `TaskbarTree.txt` |
 
-两个版本使用相同的显示参数。请配套复制 EXE 和 DLL，勿交叉改名。首次升级或切换版本时，保存工作并通过任务管理器手动重启 Windows 资源管理器，然后重新发送内容。清屏不会卸载已驻留的 DLL，旧诊断文件不会自动删除。
+只需复制其中一个 EXE。两者使用相同参数，均为无控制台的 Windows GUI 程序。第一次运行后进程常驻，后续命令更新已有进程。每个登录会话只允许一个版本运行。切换目录、版本或升级前，请从原路径运行对应程序并传入 `--exit`。从旧 DLL 版本首次迁移时，如 Explorer 中仍有旧显示，请先清屏并手动重启一次 Windows 资源管理器。
 
 ~~~powershell
 .\MosaicTaskbar.exe "深圳天气晴朗"
@@ -17,7 +17,7 @@
 .\MosaicTaskbar.exe
 ~~~
 
-每个参数对应一个区域，从 1 开始。参数内的第一个中点 `·`（U+00B7）分隔 Normal 的两行，其后的中点保留。没有中点时使用 Mosaic。每次发送替换全部位置，省略或留空的位置清除，超出当前区域数量的参数不参与绘制。无参数清屏。Explorer 重启后需要重新发送。
+每个参数对应一个区域，从 1 开始。参数内的第一个中点 `·`（U+00B7）分隔 Normal 的两行，其后的中点保留。没有中点时使用 Mosaic。每次发送替换全部位置，省略或留空的位置清除，超出当前区域数量的参数不参与绘制。无参数清屏并保持接收。运行 `MosaicTaskbar.exe --exit` 释放子窗口并退出。Explorer 重启后，常驻程序会重新发现任务栏并恢复最后一次请求。
 
 以下示例使用 cmd.exe。Windows PowerShell 5.1 传参时可能丢掉空字符串，可从 cmd.exe 验证占位符。
 
@@ -45,7 +45,9 @@
 
 ## 显示与布局
 
-每个 `Shell_TrayWnd` 或 `Shell_SecondaryTrayWnd` 窗口独立持有一个 Composition 桌面目标。首帧根据原生控件和 UI Automation 边界划区，无需等待 RootGrid。原生边界不足时可能暂时留空。后续 XAML 观察只负责精修布局，首次精修要求四次稳定测量。无法确认归属时保留原生布局。窗口重建后按新窗口重新关联。
+程序按 Shell 进程和窗口类发现 `Shell_TrayWnd`、`Shell_SecondaryTrayWnd`，在每条任务栏下直接创建一个由本 EXE 管理的禁用子窗口。窗口只在有内容的空闲区内可见，不激活、不置顶到桌面，不改变原生按钮、任务栏样式或 Explorer 进程内的代码。窗口区域和 Composition 视口同步裁剪。
+
+首帧采用原生 Start、任务列表和托盘的物理边界。后台线程通过 UI Automation 批量读取控件，补充小组件、搜索、应用图标等占位。窗口、显示器、Start 或桥接窗口变化时会丢弃不匹配的测量。原生控件信息不完整时可能暂时留空或需要等待下一轮测量。全程无需订阅 XAML 视觉树。
 
 - Normal：DirectWrite TextLayout → Glyph Outline → CompositionPathGeometry → ShapeVisual。保留双行、主题和 upright 竖排。混合方向使用 18 DIP 字格及常见组合字符分组。支持 DirectWrite COLR/CPAL 彩色矢量 Emoji（如 😄），不支持的色彩格式仍使用单色轮廓。小字号 ClearType 不保证与原 TextBlock 完全相同。
 - Mosaic：DirectWrite Alpha/彩色字形图层 → Columns + 稀疏颜色点 → CompositionPathGeometry → ShapeVisual。普通文字保持原亮灭采样，每个有墨迹的普通字形在骨架端点中随机着色一个点，闭合字形优先选转折点。COLR/CPAL Emoji（如 😄）按字体调色板逐点选择主色，同色点合并为单个几何/画刷。保留 2×2 物理像素、1px 间隔、滚动及混合 DPI/方向映射。变体选择符、肤色修饰、常见 ZWJ、旗帜序列合并采样。不支持的字体颜色格式仍使用单色，低分辨率不保证保留每个微小细节。
@@ -53,7 +55,7 @@
 
 ## 构建与验证
 
-默认一次构建两个版本，共四个运行文件。CMake 同时在构建目录生成 `MosaicTaskbar.def` 和 `MosaicTaskbarDiagnos.def`，仅链接时使用。仅诊断版目标定义 `TASKBAR_DIAGNOS`。两种源码模式下正式版 EXE 和 DLL 均排除 `src/diagnostics`，仍使用 Windows 的 XAML 接入 API。
+默认一次构建两个独立 EXE。仅诊断目标定义 `TASKBAR_DIAGNOS`。正式版编译排除 `src/diagnostics`。两版均不需要项目 DLL，直接使用 Windows 自带的系统组件。
 
 ## 1. 默认：直接编译 src
 
@@ -83,10 +85,27 @@ GCC 版本相同不代表头文件相同。独立 MinGW-Builds 工具链可能�
 默认 CMake 使用 src。整合模式在生成文件缺失时明确报错，不隐式生成。若只需要编译两套程序，可设 BUILD_TESTING=OFF。
 
 
-GitHub Actions 用 MinGW 和 MSVC 分别验证模块源码、合并源码。每轮 CTest 对两个版本单独运行命令行、SDK 入口和 DLL 工厂检查，验证正式版目录没有新增文件、诊断版日志可读。成功后从 `native-taskbar-release` 下载四个运行文件和各自的 SHA-256。构建或测试失败时也会尝试回写 `test_report.md`，按 Source 核对代码提交。
+GitHub Actions 用 MinGW 和 MSVC 分别验证模块源码、合并源码。每轮 CTest 单独验证两个版本的 GUI 子系统、命令行、独立启动自检和文件输出。成功后从 `native-taskbar-release` 下载两个程序和各自的 SHA-256。构建或测试失败时也会尝试回写 `test_report.md`，按 Source 核对代码提交。
 
-三屏测试在本地测试窗口中创建三个 DesktopWindowTarget，检查六个区域和两秒预算。真实 Explorer 冷启动需另行实测。诊断版查看 `Taskbar desktop displayed=3/3` 和 `runtimeMs`，该计时从运行时创建开始。可选的 `scripts/TaskbarSecurityReport.ps1` 是独立工具，仅手动执行时生成安全报告。
+跨进程集成测试由独立测试进程创建三条模拟任务栏，检查两秒内子窗口可见、所属 PID、区域裁剪、更新、清屏、重建和退出。三屏分辨率、负坐标及六个区域另有几何和 Composition 测试。测试不操作真实 Explorer。实际显示受 Windows 版本、任务栏实现和系统负载影响。诊断版查看 `Taskbar desktop displayed=3/3` 和 `runtimeMs`，该计时从显示宿主初始化开始。可选的 `scripts/TaskbarSecurityReport.ps1` 仅手动执行时生成安全报告。
 
 ## 源码
 
-`src` 下按职责平铺模块目录。入口在 `launcher` 和 `bridge`，消息在 [interface](docs/interface.md)，原生窗口与区域在 `taskbar`，只读测量在 `watcher`，点阵、几何和显示分别在 `mosaic`、`geometry`、[composition](docs/composition-migration.md)，日志在 `diagnostics`。
+入口在 `launcher`，单实例、消息窗口和显示生命周期在 `resident`，[消息协议](docs/interface.md) 在 `interface`。原生窗口与区域在 `taskbar`，只读测量在 `watcher`，点阵、几何和显示分别在 `mosaic`、`geometry`、[composition](docs/composition-migration.md)，日志在 `diagnostics`。
+
+### 常驻性能和验证范围
+
+GUI 线程负责消息、子窗口和 Composition。每个区域使用同一份 Scene 描述，后台线程准备 Normal 轮廓或 Mosaic 采样和分色路径，只有最新一批 PreparedScene 能提交。重复文本按模式、方向、行数等复用，两类缓存各保留最近 16 项，超过 128 个 UTF-16 代码单元的内容跳过缓存。清屏时请求清空缓存。以后扩展精灵可沿用这一准备和提交过程，当前命令行仍只支持文字和点阵。
+
+监听任务栏所属进程的窗口事件，合并变化后约 40 ms 复查。稳定时每 1.2 秒兜底，准备或等待测量时每 100 ms 检查，清屏停止计时。UIA 在独立线程运行，支持 IUIAutomation2 时请求 500 ms 连接和事务超时，超过 900 ms 的结果丢弃，退出最多等待测量线程 150 ms。跨进程父子窗口仍可能共享输入队列，不能保证 GUI 线程本身挂死时 Explorer 不受影响。
+
+运行常驻程序后分别在清屏、静态、滚动三种状态下执行以下命令，比较相同采样时间的结果。
+
+~~~powershell
+.\scripts\benchmark.ps1 -Seconds 30
+ctest --test-dir out/build/x64-mingw -R "taskbar_(scene_benchmark|process_metrics)" -V
+~~~
+
+第一条输出进程 CPU 占整机比例、采样期间私有内存及工作集峰值、各 GPU 引擎利用率之和的平均值。可用 -ProcessId 指定进程。GPU 总和可超过 100%，不含 DWM，缺少计数器时为 null。第二条对合成负载测试冷、热字形准备时间和进程采样，不代表实机帧率。
+
+自动测试使用模拟父窗口，覆盖耗时准备期间的跨进程响应、禁用子窗口命中、Start 和托盘区域、隐藏恢复、模拟混合 DPI 以及 UIA 阻塞退出。实机仍需检查空白区域右键菜单、任务栏按钮点击和拖动、自动隐藏边缘唤醒，以及切换缩放后的点阵和裁剪。

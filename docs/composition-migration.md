@@ -1,9 +1,16 @@
 # 任务栏显示架构
 
-- `bridge` 负责 Explorer 接入、接收请求和线程清理。所属 UI 线程启动桌面目标，后台线程读取 UI Automation，只传递窗口标识和物理矩形。
-- `taskbar` 按原生窗口和屏幕位置编号。任务栏存在时即可建立独立的子窗口，首帧从原生边界估算空闲区。任务栏消失则释放对应目标。
-- `watcher` 只读观察 XAML。通过 Island 窗口祖先、Start 边界等证据关联窗口。每个窗口只接受一个有效观察者。相同尺寸和相同 Start 位置无法区分时不猜测。观察者卸载后恢复原生测量。
-- `composition` 使用 DesktopWindowTarget 和 ContainerVisual 显示每个区域。窗口裁剪与区域同步更新。精修布局沿用当前请求的动画起点和字形缓存。
-- `mosaic` 采样字形与颜色，`geometry` 封装 Direct2D 路径几何。所有可见内容由 Composition 绘制。
+1. GUI 入口启用逐显示器 DPI 感知，解析完整的 Unicode 命令行。会话内首个实例拥有消息窗口，后续实例只提交请求。无需键鼠钩子。
+2. 常驻 STA 线程创建 DispatcherQueue、Compositor 和消息窗口。窗口过程校验并替换快照，消息循环在同步请求返回后处理显示。定时检查原生布局和已失效的子窗口。
+3. 每个原生任务栏 HWND 负责一个显示区域组。按物理坐标分配编号，进程和线程身份用于校验父窗口。创建时直接指定父 HWND 和 WS_CHILD，只在新子窗口上设置样式及区域。新窗口属于本 EXE，使用自己的 DesktopWindowTarget。
+4. 独立 MTA 线程通过 UI Automation 缓存控件边界。仅传递物理矩形和宿主身份，过期数据不参与精修。布局变化沿用当前请求的动画起点和字形缓存。
+5. Mosaic 采样和 Normal 字形轮廓由 DirectWrite 提供。Direct2D 只处理路径几何，Composition 负责显示、裁剪和滚动。
+6. 清屏时销毁子窗口并继续接收。退出时关闭消息接收、释放子窗口和 Composition 对象、停止测量并排空 DispatcherQueue。
 
-验证时分别检查原生三屏首帧、只读 XAML 布局、窗口归属和 Composition 裁剪。自动测试不接入真实 Explorer。
+跨进程父子窗口会受宿主线程响应、DPI 和 Windows 版本影响。程序不写入 Explorer 内存，不替换原窗口过程，也不创建桌面悬浮窗作为备用方案。宿主暂时失效时按原请求重新发现并创建子窗口。
+
+## 参考
+
+- [CreateWindowExW](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-createwindowexw)
+- [CreateDispatcherQueueController](https://learn.microsoft.com/windows/win32/api/dispatcherqueue/nf-dispatcherqueue-createdispatcherqueuecontroller)
+- [UI Automation 线程模型](https://learn.microsoft.com/windows/win32/winauto/uiauto-threading)

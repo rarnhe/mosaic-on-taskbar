@@ -1,48 +1,33 @@
-#include "../src/bridge/runtime.h"
+#include "../src/resident/receiver.h"
 #include "../src/launcher/arguments.h"
 #include <initializer_list>
 #include <atomic>
 #include <iostream>
 
-using winrt::Windows::Foundation::IAsyncAction;
-IAsyncAction countClose(std::atomic_uint& calls,bool failFirst) {
-    if (++calls==1 && failFirst) throw winrt::hresult_error(E_FAIL);
-    co_return;
-}
-bool awaitRetirement(DWORD pid) {
-    for (unsigned i=0;i<200;++i) {
-        if (!taskbar_ipc::findEndpoint(pid)) return true;
-        Sleep(10);
+#include <thread>
+#include <future>
+
+struct TestReceiver {
+    resident::Receiver* endpoint{};
+    std::thread worker;
+    TestReceiver() {
+        std::promise<resident::Receiver*> opened;
+        auto ready=opened.get_future();
+        worker=std::thread([&] {
+            resident::Receiver receiver;
+            receiver.open(launcher_cli::parse(0,nullptr));
+            opened.set_value(&receiver);
+            receiver.pump([](auto const&){});
+        });
+        endpoint=ready.get();
     }
-    return false;
-}
-int testLifecycle() {
-    using namespace taskbar_ipc;
-    const auto pid=GetCurrentProcessId();
-    std::atomic_uint uiCalls{},unused{};
-    auto owner=std::make_shared<int>(0);
-    if (findEndpoint(pid)) return 1;
-    auto first=bridge::Runtime::subscribe(1);
-    auto second=bridge::Runtime::subscribe(2);
-    if (first!=second || !first->trackUi(10,owner,[&] { return countClose(uiCalls,true); }) ||
-        !first->trackUi(10,owner,[&] { return countClose(unused,false); })) return 2;
-    auto expired=std::make_shared<int>(0);
-    first->trackUi(20,expired,[&] { return countClose(unused,false); });
-    expired.reset();
-    first->forget(1,true);
-    if (first->stopping() || sendSlots(pid,{{Mode::normal,L"still active",L""}})!=SendResult::accepted) return 3;
-    // The retired public removal message must not close the resident receiver.
-    DWORD_PTR ack{};
-    if (!SendMessageTimeoutW(findEndpoint(pid),WM_APP+49,0,0,SMTO_ABORTIFHUNG,1000,&ack) ||
-        first->stopping() || sendSlots(pid,{{Mode::normal,L"still active",L""}})!=SendResult::accepted) return 4;
-    second->forget(2,true);
-    if (!first->stopping() || first->trackUi(11,owner,[&]{return countClose(unused,false);}) ||
-        !awaitRetirement(pid) || uiCalls!=2 || unused!=0) return 5;
-    auto next=bridge::Runtime::subscribe(3);
-    if (first==next || next->stopping() || next->display()!=Display{}) return 6;
-    next->forget(3,true);
-    return awaitRetirement(pid)?0:7;
-}
+    void close() {
+        if (!worker.joinable()) return;
+        PostMessageW(taskbar_ipc::findEndpoint(GetCurrentProcessId()),WM_CLOSE,0,0);
+        worker.join();
+    }
+    ~TestReceiver(){close();}
+};
 int testProtocol() {
     using namespace taskbar_ipc;
     const Display normal{Mode::normal,L"😄",L"状态"},mosaic{Mode::mosaic,L"点阵",L""};
@@ -86,8 +71,9 @@ int testText() {
     using namespace taskbar_ipc;
     const auto pid=GetCurrentProcessId();
     if (sendSlots(pid,{{Mode::normal,L"test",L""}})!=SendResult::absent) return 10;
-    auto runtime=bridge::Runtime::subscribe(1);
-    if (!runtime->displayText().empty() || runtime->display()!=Display{}) return 11;
+    TestReceiver test;
+    auto runtime=&test.endpoint->text;
+    if (!runtime->snapshot().empty() || runtime->display()!=Display{}) return 11;
     // Real cross-process WM_COPYDATA: the child sends to the parent's receiver.
     wchar_t exe[32768]{};
     const DWORD len=GetModuleFileNameW(nullptr,exe,32768);
@@ -102,7 +88,7 @@ int testText() {
     DWORD result=1;
     if (wait==WAIT_OBJECT_0) GetExitCodeProcess(child.hProcess,&result);
     CloseHandle(child.hProcess);
-    if (wait!=WAIT_OBJECT_0 || result!=0 || runtime->displayText()!=L"温度 25°C" || runtime->display().mode!=Mode::normal) return 12;
+    if (wait!=WAIT_OBJECT_0 || result!=0 || runtime->snapshot()!=L"温度 25°C" || runtime->display().mode!=Mode::normal) return 12;
     if (sendSlots(pid,{{Mode::normal,std::wstring(maxUnits+1,L'x'),L""}})!=SendResult::rejected ||
         sendSlots(pid,{{Mode::normal,L"line\nbreak",L""}})!=SendResult::rejected) return 13;
     HWND endpoint=FindWindowExW(HWND_MESSAGE,nullptr,windowClass,nullptr);
@@ -117,7 +103,7 @@ int testText() {
     COPYDATASTRUCT bad{slotsMessage,sizeof(malformed),malformed};
     DWORD_PTR ack{};
     if (!SendMessageTimeoutW(endpoint,WM_COPYDATA,0,reinterpret_cast<LPARAM>(&bad),SMTO_ABORTIFHUNG,2000,&ack) ||
-        ack!=0 || runtime->displayText()!=L"温度 25°C") return 15;
+        ack!=0 || runtime->snapshot()!=L"温度 25°C") return 15;
     Display normal{Mode::normal,L"标题",L"消息"};
     Display mosaic{Mode::mosaic,L"点阵",L""};
     if (sendSlots(pid,{normal})!=SendResult::accepted || runtime->display()!=normal ||
@@ -145,7 +131,7 @@ int testText() {
     for (auto command:{launcher_cli::parse(0,nullptr),launcher_cli::parse(1,emptyArg),launcher_cli::parse(2,emptyPair)}) {
         if (sendSlots(pid,{mosaic})!=SendResult::accepted ||
             launcher_cli::send(pid,command)!=SendResult::accepted ||
-            runtime->display()!=Display{} || !findEndpoint(pid) || runtime->stopping()) return 24;
+            runtime->display()!=Display{} || !findEndpoint(pid)) return 24;
     }
     for (auto blank:{Display{Mode::mosaic,L"",L""},Display{Mode::normal,L"",L""}}) {
         if (sendSlots(pid,{blank})!=SendResult::accepted || !runtime->display().empty()) return 25;
@@ -162,8 +148,8 @@ int testText() {
     wchar_t obsolete[]={2,2,L'x',0,0};
     COPYDATASTRUCT scoped{0x57535433,sizeof(obsolete),obsolete};
     if (sendPayload(pid,scoped)!=SendResult::rejected || runtime->display()!=upper) return 55;
-    runtime->forget(1,true);
-    if (!awaitRetirement(pid) || sendSlots(pid,{{Mode::normal,L"late",L""}})!=SendResult::absent) return 17;
+    test.close();
+    if (findEndpoint(pid) || sendSlots(pid,{{Mode::normal,L"late",L""}})!=SendResult::absent) return 17;
     return 0;
 }
 int testArguments() {
@@ -198,36 +184,16 @@ int testArguments() {
 }
 int testStartup() {
     using namespace taskbar_ipc;
-    unsigned starts=0,sends=0;
-    auto start=[&] { ++starts; return true; };
-    if (deliverWithStartup([&]{++sends;return SendResult::accepted;},start)!=SendResult::accepted ||
-        starts || sends!=1) return 30;
-    if (deliverWithStartup([]{return SendResult::rejected;},start)!=SendResult::rejected || starts) return 31;
-    if (deliverWithStartup([]{return SendResult::absent;},[&]{++starts;return false;})!=SendResult::startupFailed ||
-        starts!=1) return 32;
-    if (deliverWithStartup([]{return SendResult::absent;},start,30,5)!=SendResult::absent || starts!=2) return 33;
     const auto pid=GetCurrentProcessId();
-    std::shared_ptr<bridge::Runtime> runtime;
-    std::thread delayed;
-    Display normal{Mode::normal,L"标题",L"消息"};
-    Display mosaic{Mode::mosaic,L"你好 Windows",L""};
-    const auto result=deliverWithStartup([&]{return sendSlots(pid,{normal});},[&]{
-        ++starts;
-        delayed=std::thread([&]{
-            Sleep(100);
-            runtime=bridge::Runtime::subscribe(1);
-        });
-        return true;
-    },3000,20);
-    if (delayed.joinable()) delayed.join();
-    if (result!=SendResult::accepted || starts!=3 || !runtime || runtime->display()!=normal) return 34;
-    if (deliverWithStartup([&]{return sendSlots(pid,{mosaic});},start)!=SendResult::accepted ||
-        starts!=3 || runtime->display()!=mosaic) return 35;
-    if (deliverWithStartup([&]{return launcher_cli::send(pid,launcher_cli::parse(0,nullptr));},start)!=SendResult::accepted ||
-        starts!=3 || runtime->display()!=Display{}) return 37;
-    runtime->forget(1,true);
-    if (!awaitRetirement(pid)) return 36;
-    if (launcher_cli::send(pid,launcher_cli::parse(0,nullptr))!=SendResult::absent) return 38;
+    const wchar_t* args[]={L"--exit"};
+    if (launcher_cli::parse(1,args).action!=launcher_cli::Action::stop) return 30;
+    for (int i=0;i<3;++i) {
+        TestReceiver test;
+        if (!findEndpoint(pid) || !test.endpoint->text.display().empty()) return 31;
+        if (sendSlots(pid,{{Mode::normal,L"标题",L"消息"}})!=SendResult::accepted) return 32;
+        test.close();
+        if (findEndpoint(pid)) return 33;
+    }
     return 0;
 }
 int main(int argc,char** argv) {
@@ -240,7 +206,6 @@ int main(int argc,char** argv) {
     try {
         if (argc==2 && std::string_view(argv[1])=="text") return testText();
         if (argc==2 && std::string_view(argv[1])=="startup") return testStartup();
-        if (argc==2 && std::string_view(argv[1])=="lifecycle") return testLifecycle();
         if (argc==2 && std::string_view(argv[1])=="protocol") return testProtocol();
         return 1;
     } catch (winrt::hresult_error const& e) {
