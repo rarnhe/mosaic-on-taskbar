@@ -26,6 +26,10 @@ class Preparation {
             if (stopped) break;
             seen=generation;
             auto batch=requested;
+            if (batch.empty()) {
+                glyphs::Cache<taskbar_visual::NormalRaster>::current().clear();
+                glyphs::Cache<mosaic::Raster>::current().clear();
+            }
             auto output=std::make_shared<Results>();
             for (auto const& [slot,scene]:batch) {
                 lock.unlock();

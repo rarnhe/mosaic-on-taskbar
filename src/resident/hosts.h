@@ -1,7 +1,7 @@
 #pragma once
 #include "receiver.h"
-#include "preparation.h"
 #include "../composition/desktop.h"
+#include "preparation.h"
 #include "../composition/dispatcher.h"
 #include "../watcher/automation.h"
 #include "../watcher/events.h"

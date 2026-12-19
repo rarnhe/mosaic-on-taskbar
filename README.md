@@ -92,3 +92,20 @@ GitHub Actions 用 MinGW 和 MSVC 分别验证模块源码、合并源码。每�
 ## 源码
 
 入口在 `launcher`，单实例、消息窗口和显示生命周期在 `resident`，[消息协议](docs/interface.md) 在 `interface`。原生窗口与区域在 `taskbar`，只读测量在 `watcher`，点阵、几何和显示分别在 `mosaic`、`geometry`、[composition](docs/composition-migration.md)，日志在 `diagnostics`。
+
+### 常驻性能和验证范围
+
+GUI 线程负责消息、子窗口和 Composition。每个区域使用同一份 Scene 描述，后台线程准备 Normal 轮廓或 Mosaic 采样和分色路径，只有最新一批 PreparedScene 能提交。重复文本按模式、方向、行数等复用，两类缓存各保留最近 16 项，超过 128 个 UTF-16 代码单元的内容跳过缓存。清屏时请求清空缓存。以后扩展精灵可沿用这一准备和提交过程，当前命令行仍只支持文字和点阵。
+
+监听任务栏所属进程的窗口事件，合并变化后约 40 ms 复查。稳定时每 1.2 秒兜底，准备或等待测量时每 100 ms 检查，清屏停止计时。UIA 在独立线程运行，支持 IUIAutomation2 时请求 500 ms 连接和事务超时，超过 900 ms 的结果丢弃，退出最多等待测量线程 150 ms。跨进程父子窗口仍可能共享输入队列，不能保证 GUI 线程本身挂死时 Explorer 不受影响。
+
+运行常驻程序后分别在清屏、静态、滚动三种状态下执行以下命令，比较相同采样时间的结果。
+
+~~~powershell
+.\scripts\benchmark.ps1 -Seconds 30
+ctest --test-dir out/build/x64-mingw -R "taskbar_(scene_benchmark|process_metrics)" -V
+~~~
+
+第一条输出进程 CPU 占整机比例、采样期间私有内存及工作集峰值、各 GPU 引擎利用率之和的平均值。可用 -ProcessId 指定进程。GPU 总和可超过 100%，不含 DWM，缺少计数器时为 null。第二条对合成负载测试冷、热字形准备时间和进程采样，不代表实机帧率。
+
+自动测试使用模拟父窗口，覆盖耗时准备期间的跨进程响应、禁用子窗口命中、Start 和托盘区域、隐藏恢复、模拟混合 DPI 以及 UIA 阻塞退出。实机仍需检查空白区域右键菜单、任务栏按钮点击和拖动、自动隐藏边缘唤醒，以及切换缩放后的点阵和裁剪。

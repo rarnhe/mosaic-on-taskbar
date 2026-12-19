@@ -467,6 +467,31 @@ int testRaster() {
     if (!lit(stroke) || std::any_of(stroke.begin(),stroke.end(),[](auto col){return col==0x3fffffu;})) return 151;
     return 0;
 }
+int benchmark() {
+    using namespace taskbar_visual;
+    using taskbar_ipc::Mode;
+    Scene a{{Mode::mosaic,L"繁體鬱龍😄",L""},13,123,1,false,false};
+    Scene b{{Mode::normal,L"今日天气",L"晴朗"},13,123,1,false,false};
+    auto start=Clock::now();
+    auto dots=prepare(a);
+    auto outlineScene=prepare(b);
+    auto cold=Clock::now();
+    auto other=a;
+    other.rows=20;
+    if (!dots.dots || dots.layers.empty() || !outlineScene.title || !outlineScene.message ||
+        prepare(other).dots==dots.dots) return 601;
+    auto warm=Clock::now();
+    for (int i=0;i<100;++i) {
+        a.seed++;
+        if (prepare(a).dots!=dots.dots || prepare(b).title!=outlineScene.title) return 602;
+    }
+    auto end=Clock::now();
+    std::cout<<"Scene pair cold_us="<<std::chrono::duration_cast<std::chrono::microseconds>(cold-start).count()
+             <<" warm_mean_us="<<std::chrono::duration<double,std::micro>(end-warm).count()/100<<std::endl;
+    for (int i=0;i<16;++i) mosaic::rasterFor(std::to_wstring(i),13,false,false);
+    if (prepare(a).dots==dots.dots) return 603;
+    return 0;
+}
 int main(int argc,char** argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     winrt::init_apartment(winrt::apartment_type::single_threaded);
@@ -476,6 +501,15 @@ int main(int argc,char** argv) {
         if (scenario=="cross-process") return fixture::test();
         if (scenario=="stop") return resident::singleInstance({launcher_cli::Action::stop},[]{return 1;});
         taskbar_visual::Dispatcher queue;
+        if (scenario=="benchmark-loop") {
+            const auto end=GetTickCount64()+60000;
+            while (GetTickCount64()<end) {
+                if (int code=benchmark()) return code;
+                Sleep(250);
+            }
+            return 0;
+        }
+        if (scenario=="benchmark") return benchmark();
         if (scenario=="native-desktop") return testNativeDesktop();
         const int result=scenario=="mosaic-emoji"?testMosaicEmoji():
                          scenario=="composition-emoji"?testCompositionEmoji():

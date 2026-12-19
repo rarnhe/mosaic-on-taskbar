@@ -87,6 +87,16 @@ inline int test() {
         winrt::check_bool(RegisterClassW(&wc)!=0);
     }
     HWND bars[]={makeBar(0),makeBar(1),makeBar(2)};
+    winrt::handle started{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
+    ULONGLONG closing{};
+    {
+        watcher::Probe stalled;
+        stalled.simulateHang(started.get());
+        stalled.request({taskbar::readBar(bars[0],GetCurrentProcessId(),false).value()},true);
+        if (WaitForSingleObject(started.get(),2000)!=WAIT_OBJECT_0) return 518;
+        closing=GetTickCount64();
+    }
+    if (GetTickCount64()-closing>600) return 519;
     auto argument=L"resident "+std::to_wstring(GetCurrentProcessId());
     auto start=GetTickCount64();
     Process app(argument);

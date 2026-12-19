@@ -90,6 +90,9 @@ struct Sample {
     std::chrono::steady_clock::time_point taken;
 };
 struct ProbeState {
+#ifdef TASKBAR_TEST_HOST
+    HANDLE stallStarted=nullptr;
+#endif
     using Clock=std::chrono::steady_clock;
     std::mutex lock;
     std::condition_variable ready;
@@ -115,6 +118,9 @@ struct ProbeState {
                     {std::lock_guard guard(lock);if (stopping) break;}
                     if (bar.concealed || !taskbar::validOwner(bar)) continue;
                     try {
+#ifdef TASKBAR_TEST_HOST
+                        if (stallStarted) {SetEvent(stallStarted);Sleep(1200);break;}
+#endif
                         if (!api) api=std::make_unique<Automation>();
                         auto time=Clock::now();
                         auto controls=api->read(bar);
@@ -159,6 +165,9 @@ class Probe {
     std::shared_ptr<ProbeState> state=std::make_shared<ProbeState>();
     std::thread worker;
 public:
+#ifdef TASKBAR_TEST_HOST
+    void simulateHang(HANDLE started) {state->stallStarted=started;}
+#endif
     void request(std::vector<taskbar::Bar> const& bars,bool immediate) {
         if (!worker.joinable() && !bars.empty()) {
             worker=std::thread([s=state] {
