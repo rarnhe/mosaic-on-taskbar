@@ -59,6 +59,7 @@ public:
 #endif
             return;
         }
+        const bool layoutEvent=events.pending();
         events.watch(bars);
         std::erase_if(surfaces,[&](auto const& entry) {
             return std::none_of(bars.begin(),bars.end(),[&](auto const& b){
@@ -69,7 +70,7 @@ public:
             auto it=surfaces.find(bar.window);
             return it==surfaces.end() || !bar.sameLayout(it->second->bar);
         });
-        probe.request(bars,changed || lastRequest!=frame.request);
+        probe.request(bars,layoutEvent || changed || lastRequest!=frame.request);
         lastRequest=frame.request;
         Scenes batch;
         for (auto const& b:bars) {
@@ -98,7 +99,7 @@ public:
             auto& surface=*surfaces.at(b.window);
             auto controls=taskbar::nativeControls(b);
             [[maybe_unused]] const bool refined=probe.refine(b,controls);
-            if (!refined && !b.concealed) needsTicks=true;
+            // UIA wakes the pump on changes. An unavailable provider must not force fast polling.
             auto scale=GetDpiForWindow(taskbar::window(b))/96.;
             if (scale<=0) scale=1;
             auto sections=taskbar::nativeSections(b,scale,centered,controls);

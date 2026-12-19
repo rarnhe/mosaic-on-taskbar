@@ -78,10 +78,21 @@ inline HWND makeBar(unsigned i) {
     return parent;
 }
 inline HWND surface(HWND h) {return FindWindowExW(h,nullptr,taskbar::childClass,nullptr);}
+// Route through the fixture's hit test without moving the user's real cursor.
+// Keep a log in the receiving parent or native button, never in the overlay.
+inline std::vector<std::pair<HWND,UINT>> input;
+inline LRESULT CALLBACK testProc(HWND h,UINT msg,WPARAM w,LPARAM l) {
+    if (msg==WM_RBUTTONUP || msg==WM_LBUTTONDOWN || msg==WM_LBUTTONUP ||
+        (msg==WM_MOUSEMOVE && (w&MK_LBUTTON))) {
+        input.emplace_back(h,msg);
+        return 0;
+    }
+    return DefWindowProcW(h,msg,w,l);
+}
 inline int test() {
     using namespace taskbar_ipc;
     WNDCLASSW wc{};
-    wc.hInstance=GetModuleHandleW(nullptr);wc.lpfnWndProc=DefWindowProcW;
+    wc.hInstance=GetModuleHandleW(nullptr);wc.lpfnWndProc=testProc;
     for (auto name:{barClass,L"Start",L"TrayNotifyWnd"}) {
         wc.lpszClassName=name;
         winrt::check_bool(RegisterClassW(&wc)!=0);
@@ -130,6 +141,15 @@ inline int test() {
         };
         if (hit(30)!=parent || hit(200)!=FindWindowExW(parent,nullptr,L"Start",nullptr) ||
             hit(430)!=FindWindowExW(parent,nullptr,L"TrayNotifyWnd",nullptr)) return 513;
+        auto button=hit(200);
+        input.clear();
+        SendMessageW(hit(30),WM_RBUTTONUP,0,MAKELPARAM(30,10));
+        SendMessageW(button,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(20,10));
+        SendMessageW(hit(210),WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(30,10));
+        SendMessageW(hit(210),WM_LBUTTONUP,0,MAKELPARAM(30,10));
+        const std::vector<std::pair<HWND,UINT>> expected{{parent,WM_RBUTTONUP},
+            {button,WM_LBUTTONDOWN},{button,WM_MOUSEMOVE},{button,WM_LBUTTONUP}};
+        if (input!=expected) return 520;
     }
     winrt::handle signal{CreateEventW(nullptr,TRUE,FALSE,L"Local\\Mosaic.Test.Slow")};
     if (!signal || sendSlots(app.id,{{Mode::mosaic,L"slow-fixture",L""}})!=SendResult::accepted ||

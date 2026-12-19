@@ -97,6 +97,7 @@ struct ProbeState {
     std::mutex lock;
     std::condition_variable ready;
     bool stopping=false;
+    const DWORD guiThread=GetCurrentThreadId();
     std::vector<taskbar::Bar> pending;
     std::vector<Sample> samples;
     Clock::time_point next{};
@@ -126,8 +127,13 @@ struct ProbeState {
                         auto controls=api->read(bar);
                         std::lock_guard guard(lock);
                         if (stopping || Clock::now()-time>std::chrono::milliseconds(900)) continue;
+                        const bool changed=std::none_of(samples.begin(),samples.end(),[&](auto const& s){
+                            return s.bar.sameLayout(bar) && s.controls.start==controls.start &&
+                                s.controls.occupied==controls.occupied && s.controls.hasButtons==controls.hasButtons;
+                        });
                         std::erase_if(samples,[&](auto const& s){return s.bar.window==bar.window;});
                         samples.push_back({bar,std::move(controls),time});
+                        if (changed) PostThreadMessageW(guiThread,WM_APP+72,0,0);
                     } catch (...) {api.reset();} // retry when Explorer has recovered
                 }
             }

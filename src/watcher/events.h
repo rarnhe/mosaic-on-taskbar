@@ -21,6 +21,7 @@ class Events {
     }
     bool queued=false;
 public:
+    bool pending() const {return queued;}
     void watch(std::vector<taskbar::Bar> const& bars) {
         queued=false;
         roots.clear();
